@@ -184,6 +184,10 @@ function trainCard(t) {
       ${field('Coche / asientos', t.coach || t.seats ? esc([t.coach && 'Coche ' + t.coach, t.seats].filter(Boolean).join(' · ')) : '<span class="pending">a cargar</span>')}
       ${t.price ? field('Precio', esc(t.price), true) : ''}
     </div>
+    ${(t.legs || []).map((l, i) => `<div class="leg"><div class="kicker">Tramo ${i + 1} · ${esc(l.train)}</div>
+      <div class="meta"><b>${esc(l.depart)}</b> ${esc(l.from)} → <b>${esc(l.arrive)}</b> ${esc(l.to)}</div>
+      <div class="meta">${esc(l.cls)}${l.seats ? ' · ' + esc(l.seats) : ''}</div>
+      <div class="meta">${l.codes.map(([n, c]) => `${esc(n)} ${code(c)}`).join(' &nbsp; ')}</div></div>`).join('')}
     ${t.notes ? `<div class="note">${esc(t.notes)}</div>` : ''}
     <div class="actions">${mapBtn(t.from.name, t.from.address)}${editBtn(t.id)}</div>
   </div>`;
