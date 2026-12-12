@@ -5,7 +5,7 @@ const KEY = 'italia27.key';
 const $app = document.getElementById('app');
 const TZ = 'Europe/Rome';
 
-const S = { trip: null, blob: null, key: null, source: null, user: null, tab: 'hoy', day: null };
+const S = { city: null, trip: null, blob: null, key: null, source: null, user: null, tab: 'hoy', day: null };
 
 /* ---------- utilidades ---------- */
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -19,7 +19,7 @@ const maps = (q) => `https://www.google.com/maps/search/?api=1&query=${encodeURI
 const tel = (p) => `tel:${String(p).replace(/[^+\d]/g, '')}`;
 const pend = (v, txt = 'a cargar') => (v ? esc(v) : `<span class="pending">${txt}</span>`);
 const byId = (list, id) => (S.trip[list] || []).find((x) => x.id === id);
-const find = (id) => ['flights', 'trains', 'hotels', 'restaurants', 'events'].map((l) => [l, byId(l, id)]).find(([, x]) => x) || [];
+const find = (id) => ['flights', 'trains', 'hotels', 'restaurants', 'events', 'places'].map((l) => [l, byId(l, id)]).find(([, x]) => x) || [];
 
 function toast(msg) {
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
@@ -128,6 +128,19 @@ function activityCard(a) {
   </div>`;
 }
 
+function placeCard(p, compact) {
+  const [ic, cat] = S.trip.placeCats[p.cat] || ['📍', p.cat];
+  if (compact) return `<a class="mini" href="${maps(p.name + ', ' + p.address)}" target="_blank" rel="noopener"><span>${ic}</span><span><b>${esc(p.name)}</b><small>${esc(cat)}${p.tip ? ' · ' + esc(p.tip) : ''}</small></span></a>`;
+  return `<div class="card">
+    <div class="kicker">${ic} ${esc(cat)}${p.day ? ` <span class="badge ok">${dow(p.day)} ${dayNum(p.day)}</span>` : ''}</div>
+    <h3>${esc(p.name)}</h3>
+    <div class="meta">${esc(p.address)}</div>
+    <p>${esc(p.why)}</p>
+    ${p.tip ? `<div class="note">💡 ${esc(p.tip)}</div>` : ''}
+    <div class="actions">${mapBtn(p.name, p.address)}${editBtn(p.id)}</div>
+  </div>`;
+}
+
 function itemHTML(it) {
   const icons = { flight: '✈️', arrival: '🛬', train: '🚆', checkin: '🔑', checkout: '🧳', meal: '🍝', event: '🏉', activity: '📌' };
   let body = '';
@@ -157,7 +170,8 @@ function viewHoy() {
     <div class="chips" id="chips">${t.days.map((x, i) => `<button class="chip${x.date === S.day ? ' on' : ''}${x.date === today ? ' today' : ''}" data-day="${x.date}"><div class="d">${dow(x.date)}</div><div class="n">${dayNum(x.date)}</div><div class="c">${esc(x.city)}</div></button>`).join('')}</div>
     <div class="dayhead"><h2>Día ${idx + 1} · ${esc(d.title)}</h2></div>
     <div class="meta" style="margin:-8px 0 14px">${longDate(d.date)}${sleep ? ` · Dormimos en <b>${esc(sleep.name)}</b>` : ''}</div>
-    ${d.items.map(itemHTML).join('')}`;
+    ${d.items.map(itemHTML).join('')}
+    ${(() => { const ps = (t.places || []).filter((p) => p.day === d.date); return ps.length ? `<div class="group">Para pasar hoy</div><div class="card minis">${ps.map((p) => placeCard(p, true)).join('')}</div>` : ''; })()}`;
 }
 
 function viewTraslados() {
@@ -186,6 +200,15 @@ function viewComidas() {
     ${Object.entries(byCity).map(([c, rs]) => `<div class="group">${esc(c)}</div>` + rs.map((r) => `<div class="meta" style="margin:0 0 6px">${longDate(r.date)}</div>${mealCard(r)}`).join('')).join('')}`;
 }
 
+function viewLocales() {
+  const t = S.trip, cities = [...new Set(t.places.map((p) => p.city))];
+  if (!S.city) { const d = t.days.find((x) => x.date === todayRome()); S.city = d && cities.includes(d.city) ? d.city : cities[0]; }
+  const list = t.places.filter((p) => p.city === S.city);
+  return `<h1 class="section">Locales</h1><p class="lead">Mercados, fiambrerías, helado, café, vino y regalos. Los horarios son aproximados: confirmalos en el mapa antes de ir.</p>
+    <div class="seg">${cities.map((c) => `<button data-city="${esc(c)}" class="${c === S.city ? 'on' : ''}">${esc(c)}</button>`).join('')}</div>
+    ${Object.keys(t.placeCats).map((k) => { const ps = list.filter((p) => p.cat === k); return ps.length ? `<div class="group">${t.placeCats[k][0]} ${esc(t.placeCats[k][1])}</div>${ps.map((p) => placeCard(p)).join('')}` : ''; }).join('')}`;
+}
+
 function viewPlanes() {
   const t = S.trip;
   return `<h1 class="section">Planes</h1><p class="lead">Qué hacemos cada día. Lo marcado en amarillo necesita entrada o reserva.</p>
@@ -202,6 +225,7 @@ const TABS = [
   ['hoteles', '🏨', 'Hoteles', viewHoteles],
   ['comidas', '🍝', 'Comidas', viewComidas],
   ['planes', '📌', 'Planes', viewPlanes],
+  ['locales', '🧺', 'Locales', viewLocales],
 ];
 
 function render() {
@@ -226,6 +250,7 @@ const FORMS = {
   trains: [['depart', 'Sale', 'time'], ['arrive', 'Llega', 'time'], ['company', 'Compañía (Trenitalia / Italo)'], ['trainNo', 'Nº de tren'], ['ref', 'Código de reserva'], ['coach', 'Coche'], ['seats', 'Asientos'], ['from.name', 'Estación de salida'], ['from.address', 'Dirección de la estación'], ['notes', 'Notas', 'area']],
   hotels: [['ref', 'Nº de reserva'], ['checkInTime', 'Check-in'], ['checkOutTime', 'Check-out'], ['address', 'Dirección'], ['phone', 'Teléfono'], ['room', 'Habitación'], ['notes', 'Notas', 'area']],
   restaurants: [['status', 'Estado (a reservar / reservado / sin reserva)'], ['date', 'Fecha', 'date'], ['time', 'Hora', 'time'], ['meal', 'Comida'], ['resRef', 'Código de reserva'], ['booking', 'Notas de reserva', 'area']],
+  places: [['name', 'Nombre'], ['address', 'Dirección'], ['day', 'Día sugerido', 'date'], ['why', 'Por qué ir', 'area'], ['tip', 'Dato', 'area']],
   events: [['status', 'Estado (entradas sin comprar / entradas compradas)'], ['time', 'Hora', 'time'], ['tickets', 'Entradas (dónde están / código)'], ['sector', 'Sector'], ['seats', 'Asientos'], ['notes', 'Notas', 'area']],
 };
 const getP = (o, p) => p.split('.').reduce((a, k) => a?.[k], o);
@@ -255,9 +280,10 @@ function openEdit(id) {
 
 /* ---------- eventos ---------- */
 document.addEventListener('click', async (e) => {
-  const el = e.target.closest('[data-tab],[data-day],[data-copy],[data-edit],#in,#out,#lock');
+  const el = e.target.closest('[data-tab],[data-day],[data-city],[data-copy],[data-edit],#in,#out,#lock');
   if (!el) return;
   if (el.dataset.tab) { S.tab = el.dataset.tab; render(); scrollTo(0, 0); }
+  else if (el.dataset.city) { S.city = el.dataset.city; render(); }
   else if (el.dataset.day) { S.day = el.dataset.day; render(); }
   else if (el.dataset.copy) { e.preventDefault(); navigator.clipboard?.writeText(el.dataset.copy); el.classList.add('copied'); toast('Copiado'); }
   else if (el.dataset.edit) openEdit(el.dataset.edit);
