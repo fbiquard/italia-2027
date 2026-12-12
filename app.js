@@ -271,6 +271,14 @@ function placeCard(p, compact) {
   </div>`;
 }
 
+function cardOf(it) {
+  if (it.type === 'flight' || it.type === 'arrival') return flightCard(byId('flights', it.ref), it.type);
+  if (it.type === 'train') return trainCard(byId('trains', it.ref));
+  if (it.type === 'checkin' || it.type === 'checkout') return hotelCard(byId('hotels', it.ref), it.type);
+  if (it.type === 'meal') return mealCard(byId('restaurants', it.ref));
+  if (it.type === 'event') return eventCard(byId('events', it.ref));
+  return activityCard(it);
+}
 function itemHTML(it) {
   const icons = { flight: '✈️', arrival: '🛬', train: '🚆', checkin: '🔑', checkout: '🧳', meal: '🍝', event: '🏉', activity: '📌' };
   let body = '';
@@ -284,6 +292,64 @@ function itemHTML(it) {
 }
 
 /* ---------- vistas ---------- */
+/* ---------- Hoy: línea de tiempo resumida ---------- */
+const hm = (v) => { const m = String(v || '').match(/(\d{1,2})[:.](\d{2})/); return m ? m[1].padStart(2, '0') + ':' + m[2] : null; };
+const itemKey = (it) => it.id || `${it.type}:${it.ref}`;
+const customs = () => Object.entries(sched()).filter(([k, v]) => k.startsWith('c:') && v).map(([k, v]) => ({ ...JSON.parse(v), id: k, type: 'custom' }));
+const slot = (t) => (t < '12:00' ? 'Mañana' : t < '19:00' ? 'Tarde' : 'Noche');
+
+// Resumen de una línea por ítem: hora, ícono, título, detalle corto, y a qué sección lleva.
+function rowOf(it, date) {
+  const r = { it, key: itemKey(it), date };
+  if (it.type === 'flight' || it.type === 'arrival') {
+    const f = byId('flights', it.ref), arr = it.type === 'arrival';
+    Object.assign(r, { ic: arr ? '🛬' : '✈️', time: arr ? f.arrive : f.depart, title: arr ? `Llegada a ${f.to.code}` : `Vuelo ${f.flightNo || ''} ${f.from.code} → ${f.to.code}`, sub: arr ? [f.toTerminal, f.flightNo].filter(Boolean).join(' · ') : [f.fromTerminal, 'llega ' + f.arrive].filter(Boolean).join(' · '), tab: 'traslados', badge: f.seats ? '' : 'asientos sin elegir' });
+  } else if (it.type === 'train') {
+    const t = byId('trains', it.ref);
+    Object.assign(r, { ic: '🚆', time: t.depart, title: t.label, sub: [t.trainNo, t.arrive && 'llega ' + t.arrive, t.coach && 'coche ' + t.coach, t.seats].filter(Boolean).join(' · '), tab: 'traslados', badge: /sin comprar/.test(t.status || '') ? 'sin comprar' : '' });
+  } else if (it.type === 'checkin' || it.type === 'checkout') {
+    const h = byId('hotels', it.ref), inn = it.type === 'checkin';
+    Object.assign(r, { ic: inn ? '🔑' : '🧳', time: hm(inn ? h.checkInTime : h.checkOutTime), title: `${inn ? 'Check-in' : 'Check-out'} · ${h.name}`, sub: inn ? h.address : '', tab: 'hoteles' });
+    if (!inn && !r.time) r.time = '08:00';
+  } else if (it.type === 'meal') {
+    const m = byId('restaurants', it.ref), lunch = /almuerzo|mediod|cicchetti/i.test(m.meal || '');
+    Object.assign(r, { ic: '🍝', time: m.time, approx: !m.time, title: m.name, sub: m.meal, tab: 'comidas', badge: m.status === 'a reservar' ? 'a reservar' : '' });
+    if (!r.time) r.time = /cicchetti/i.test(m.meal || '') ? '12:00' : lunch ? '13:30' : '20:30';
+  } else if (it.type === 'event') {
+    const e = byId('events', it.ref);
+    Object.assign(r, { ic: '🏉', time: hm(e.time), title: e.title, sub: e.place, tab: 'planes', badge: /sin comprar/.test(e.status || '') ? 'sin comprar' : '' });
+  } else if (it.type === 'custom') {
+    Object.assign(r, { ic: '📝', time: it.time, title: it.title, sub: 'Agregado por vos' });
+  } else {
+    Object.assign(r, { ic: (S.trip.planCats?.[it.cat] || ['📌'])[0], time: hm(it.time) || hm(it.when), title: it.title, sub: it.when && !hm(it.when) ? it.when : '', tab: 'planes', badge: it.booking && !it.done && !/opcional/i.test(it.booking) ? (it.status || 'reservar') : '' });
+  }
+  const own = sched()['t:' + date + ':' + r.key];
+  if (own) { r.time = own; r.approx = false; }
+  return r;
+}
+
+// Los ítems del día en orden de horario. Los que no tienen hora quedan donde estaban en el plan.
+function dayRows(d) {
+  const S_ = sched();
+  const shown = d.items.filter((i) => i.type !== 'activity' || effDay(i, d.date) === d.date);
+  const moved = allActs().filter(({ a, home }) => home !== d.date && effDay(a, home) === d.date).map(({ a }) => a);
+  const custom = customs().filter((c) => c.date === d.date);
+  let prev = '08:00';
+  const rows = [...shown, ...moved, ...custom].map((it, n) => {
+    const r = rowOf(it, d.date);
+    r.sort = (r.time || prev) + String(n).padStart(3, '0'); if (r.time) prev = r.time;
+    r.hidden = it.type !== 'activity' && it.type !== 'custom' && S_['h:' + d.date + ':' + r.key];
+    return r;
+  });
+  return rows.sort((a, b) => a.sort.localeCompare(b.sort));
+}
+
+function rowHTML(r) {
+  const t = r.time ? `<b${r.approx ? ' class="ap"' : ''}>${r.approx ? '~' : ''}${esc(r.time)}</b>` : `<small>${slot(r.sort.slice(0, 5))}</small>`;
+  return `<button class="tlr t-${r.it.type}" data-open="${esc(r.key)}"><span class="tt">${t}</span><span class="dot">${r.ic}</span>
+    <span class="tx"><b>${esc(r.title)}</b>${r.sub ? `<small>${esc(r.sub)}</small>` : ''}${r.badge ? ` <span class="badge">${esc(r.badge)}</span>` : ''}${r.it.by ? ' <span class="badge fx">💡 Félix</span>' : ''}</span><span class="go">›</span></button>`;
+}
+
 function viewHoy() {
   const t = S.trip, today = todayRome();
   const before = today < t.start, after = today > t.end;
@@ -291,23 +357,74 @@ function viewHoy() {
   const idx = t.days.findIndex((d) => d.date === S.day);
   const d = t.days[idx];
   const daysLeft = Math.round((D(t.start) - D(today)) / 864e5);
-  const cities = [...new Set(t.hotels.map((h) => h.city))];
-  const hero = before
-    ? `<div class="hero"><div class="k">Faltan</div><div class="big">${daysLeft} días</div><div class="sub">${longDate(t.start)} – ${fmt(t.end, { day: 'numeric', month: 'long' })}</div><div class="route">${cities.map((c) => `<span>${esc(c)}</span>`).join('')}</div></div>`
-    : after ? '' : `<div class="hero"><div class="k">Día ${idx + 1} de ${t.days.length}</div><div class="big">${esc(d.city)}</div><div class="sub">${longDate(d.date)}</div></div>`;
   const sleep = t.hotels.find((h) => h.checkIn <= d.date && d.date < h.checkOut);
-  return `${hero}
-    <div class="chips" id="chips">${t.days.map((x, i) => `<button class="chip${x.date === S.day ? ' on' : ''}${x.date === today ? ' today' : ''}" data-day="${x.date}"><div class="d">${dow(x.date)}</div><div class="n">${dayNum(x.date)}</div><div class="c">${esc(x.city)}</div></button>`).join('')}</div>
-    <div class="dayhead"><h2>Día ${idx + 1} · ${esc(d.title)}</h2></div>
-    <div class="meta" style="margin:-8px 0 14px">${longDate(d.date)}${sleep ? ` · Dormimos en <b>${esc(sleep.name)}</b>` : ''}</div>
-    ${(() => {
-      const shown = d.items.filter((i) => i.type !== 'activity' || effDay(i, d.date) === d.date).map((i) => (i.type === 'activity' ? { ...i, __home: d.date } : i));
-      const moved = allActs().filter(({ a, home }) => home !== d.date && effDay(a, home) === d.date).map(({ a, home }) => ({ ...a, __home: home }));
-      const sugg = allActs().filter(({ a, home }) => home === d.date && !effDay(a, home));
-      return [...shown, ...moved].map(itemHTML).join('')
-        + (sugg.length ? `<div class="group">Sugerencias para este día</div><div class="card minis">${sugg.map(({ a }) => `<div class="mini"><span>${a.kind === 'local' ? '🎶' : '📌'}</span><span><b>${esc(a.title)}</b><small>${esc(a.when || (a.optional ? 'Opcional' : ''))}</small></span><button class="btn add" data-sched="${esc(a.id)}" data-to="${d.date}">➕</button></div>`).join('')}</div>` : '');
-    })()}
-    ${(() => { const ps = (t.places || []).filter((p) => p.day === d.date); return ps.length ? `<div class="group">Para pasar hoy</div><div class="card minis">${ps.map((p) => placeCard(p, true)).join('')}</div>` : ''; })()}`;
+  const rows = dayRows(d), vis = rows.filter((r) => !r.hidden), hid = rows.filter((r) => r.hidden);
+  const ps = (t.places || []).filter((p) => p.day === d.date);
+  return `${before ? `<div class="countdown">Faltan <b>${daysLeft} días</b> · sale el ${longDate(t.start)}</div>` : ''}
+    <div class="chips" id="chips">${t.days.map((x) => `<button class="chip${x.date === S.day ? ' on' : ''}${x.date === today ? ' today' : ''}" data-day="${x.date}"><div class="d">${dow(x.date)}</div><div class="n">${dayNum(x.date)}</div><div class="c">${esc(x.city)}</div></button>`).join('')}</div>
+    <div class="dayhead"><h2>${esc(d.title)}</h2></div>
+    <div class="meta" style="margin:-8px 0 12px">Día ${idx + 1} de ${t.days.length} · ${longDate(d.date)}${sleep ? ` · 🛏️ ${esc(sleep.name)}` : ''}</div>
+    <div class="timeline">${vis.map(rowHTML).join('') || '<p class="empty">Nada en el cronograma de este día.</p>'}</div>
+    <div class="tlfoot"><button class="btn primary" data-addto="${d.date}">➕ Agregar al día</button>
+    ${hid.length ? `<button class="btn ghost" data-showhid>Quitados (${hid.length})</button>` : ''}</div>
+    ${hid.length && S.showHid ? `<div class="card minis">${hid.map((r) => `<div class="mini"><span>${r.ic}</span><span><b>${esc(r.title)}</b><small>${esc(r.time || '')}</small></span><button class="btn add" data-unhide="${esc(r.key)}">Volver</button></div>`).join('')}</div>` : ''}
+    ${ps.length ? `<div class="group">Para pasar hoy</div><div class="card minis">${ps.map((p) => placeCard(p, true)).join('')}</div>` : ''}`;
+}
+
+// Detalle de un ítem: la tarjeta completa, más cambiar la hora o quitarlo del día.
+function openItem(key) {
+  const d = S.trip.days.find((x) => x.date === S.day);
+  const r = dayRows(d).find((x) => x.key === key);
+  if (!r) return;
+  const it = r.it;
+  const card = it.type === 'custom' ? '' : it.type === 'activity' ? activityCard(it) : cardOf(it);
+  const bd = document.createElement('div'); bd.className = 'backdrop';
+  bd.innerHTML = `<div class="sheet"><div class="chathead"><h3>${r.ic} ${esc(r.title)}</h3><button class="btn ghost" data-x>Cerrar</button></div>
+    <div class="sheetrow"><label>Hora <input type="time" value="${esc(r.time || '')}" data-time></label>
+    <button class="btn ghost" data-rm>🗑️ Quitar del día</button></div>
+    ${r.tab ? `<button class="btn" data-x data-tab="${r.tab}">Ver en ${({ traslados: 'Traslados', hoteles: 'Hoteles', comidas: 'Comidas', planes: 'Planes' })[r.tab]} ›</button>` : ''}
+    <div class="sheetcard">${card}</div></div>`;
+  document.body.appendChild(bd);
+  bd.addEventListener('click', async (e) => {
+    if (e.target === bd || e.target.closest('[data-x]')) { bd.remove(); return; }
+    if (e.target.closest('[data-rm]')) {
+      if (it.type === 'activity') await setSched(it.id, '');
+      else if (it.type === 'custom') await setSched(it.id, '');
+      else await setSched('h:' + d.date + ':' + key, '1');
+      bd.remove(); toast('Quitado del día'); render();
+    }
+  });
+  bd.querySelector('[data-time]').addEventListener('change', async (e) => {
+    const v = e.target.value;
+    if (it.type === 'custom') await setSched(it.id, JSON.stringify({ date: it.date, time: v, title: it.title }));
+    else await setSched('t:' + d.date + ':' + key, v);
+    toast(v ? 'Hora: ' + v : 'Hora borrada'); render();
+  });
+}
+
+// Agregar: planes guardados (primero los de este día y su ciudad) o algo propio con hora.
+function openAdd(date) {
+  const d = S.trip.days.find((x) => x.date === date);
+  const avail = allActs().filter(({ a, home }) => effDay(a, home) !== date);
+  const here = avail.filter(({ home }) => home === date), city = avail.filter(({ home }) => home !== date && S.trip.days.find((x) => x.date === home)?.city === d.city);
+  const li = ({ a, home }) => `<div class="mini"><span>${(S.trip.planCats?.[a.cat] || ['📌'])[0]}</span><span><b>${esc(a.title)}</b><small>${effDay(a, home) ? 'Ahora el ' + dow(effDay(a, home)) + ' ' + dayNum(effDay(a, home)) : home === date ? 'Sugerido para este día' : 'Sugerido para el ' + dow(home) + ' ' + dayNum(home)}</small></span><button class="btn add" data-pick="${esc(a.id)}">➕</button></div>`;
+  const bd = document.createElement('div'); bd.className = 'backdrop';
+  bd.innerHTML = `<div class="sheet"><div class="chathead"><h3>Agregar al ${dow(date)} ${dayNum(date)}</h3><button class="btn ghost" data-x>Cerrar</button></div>
+    <form class="own"><label>Algo propio</label><div class="sheetrow"><input name="time" type="time" aria-label="Hora"><input name="title" placeholder="Ej: Siesta, comprar SIM, llamar a casa" required></div><button class="btn primary">Agregar</button></form>
+    ${here.length ? `<div class="group">Para este día</div><div class="card minis">${here.map(li).join('')}</div>` : ''}
+    ${city.length ? `<div class="group">Otros planes en ${esc(d.city)}</div><div class="card minis">${city.map(li).join('')}</div>` : ''}</div>`;
+  document.body.appendChild(bd);
+  bd.addEventListener('click', async (e) => {
+    if (e.target === bd || e.target.closest('[data-x]')) { bd.remove(); return; }
+    const b = e.target.closest('[data-pick]');
+    if (b) { await setSched(b.dataset.pick, date); bd.remove(); toast('Agregado'); render(); }
+  });
+  bd.querySelector('form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target, id = 'c:' + Date.now().toString(36);
+    await setSched(id, JSON.stringify({ date, time: f.time.value, title: f.title.value.trim() }));
+    bd.remove(); toast('Agregado'); render();
+  });
 }
 
 function viewTraslados() {
@@ -522,9 +639,13 @@ function openChat() {
 
 /* ---------- eventos ---------- */
 document.addEventListener('click', async (e) => {
-  const el = e.target.closest('#chatbtn,[data-delsug],[data-gocity],[data-pcity],[data-pcat],[data-pclear],[data-goto],[data-sched],[data-unsched],[data-file],[data-tab],[data-day],[data-city],[data-copy],[data-edit],#in,#out,#lock');
+  const el = e.target.closest('[data-open],[data-addto],[data-showhid],[data-unhide],#chatbtn,[data-delsug],[data-gocity],[data-pcity],[data-pcat],[data-pclear],[data-goto],[data-sched],[data-unsched],[data-file],[data-tab],[data-day],[data-city],[data-copy],[data-edit],#in,#out,#lock');
   if (!el) return;
   if (el.id === 'chatbtn') { openChat(); return; }
+  if (el.dataset.open) { openItem(el.dataset.open); return; }
+  if (el.dataset.addto) { openAdd(el.dataset.addto); return; }
+  if (el.hasAttribute('data-showhid')) { S.showHid = !S.showHid; render(); return; }
+  if (el.dataset.unhide) { await setSched('h:' + S.day + ':' + el.dataset.unhide, ''); render(); return; }
   if (el.dataset.delsug) { if (confirm('¿Quitar esta sugerencia de la app?')) { await delSuggestion(el.dataset.delsug); toast('Sugerencia quitada'); render(); } return; }
   if (el.dataset.gocity) { S.city = el.dataset.gocity; S.tab = 'locales'; render(); scrollTo(0, 0); return; }
   if (el.dataset.pcity !== undefined) { S.pCity = el.dataset.pcity; render(); }
