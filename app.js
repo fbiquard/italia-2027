@@ -40,6 +40,33 @@ function linkBtns(o) {
 function linkNote(o) { return o.linkNote ? `<div class="note">🔗 ${esc(o.linkNote)}</div>` : ''; }
 function editBtn(id) { return S.user ? `<button class="btn edit" data-edit="${esc(id)}">Editar</button>` : ''; }
 
+/* ---------- cronograma (qué planes están en Hoy) ---------- */
+const SCHED = 'italia27.sched';
+const localSched = () => JSON.parse(localStorage.getItem(SCHED) || '{}');
+const sched = () => ({ ...(S.trip.sched || {}), ...localSched() });
+const allActs = () => S.trip.days.flatMap((d) => d.items.filter((i) => i.type === 'activity').map((a) => ({ a, home: d.date })));
+// Día en que el plan está en el cronograma ('' = no está). Por defecto: su día sugerido, salvo los opcionales.
+function effDay(a, home) { const v = sched()[a.id]; return v !== undefined ? v : (a.optional ? '' : home); }
+const tripNow = () => { const d = todayRome(); return d >= S.trip.start && d <= S.trip.end ? d : null; };
+async function setSched(id, date) {
+  if (S.user) {
+    S.trip.sched = { ...(S.trip.sched || {}), [id]: date };
+    try { S.blob = await saveBlob(await encryptWithKey(S.key, S.blob.salt, S.trip), S.user?.email); localStorage.removeItem(SCHED); }
+    catch (err) { toast('No se pudo guardar: ' + (err.code || err.message)); }
+  } else {
+    localStorage.setItem(SCHED, JSON.stringify({ ...localSched(), [id]: date }));
+  }
+}
+function schedCTA(a, home, where) {
+  const eff = effDay(a, home);
+  if (where === 'hoy') return `<div class="actions"><button class="btn ghost" data-unsched="${esc(a.id)}">Quitar de Hoy</button></div>`;
+  const target = tripNow() || home;
+  const opts = S.trip.days.map((d) => `<option value="${d.date}"${d.date === eff ? ' selected' : ''}>${dow(d.date)} ${dayNum(d.date)} · ${esc(d.city)}</option>`).join('');
+  return eff
+    ? `<div class="sched on"><span>✓ En Hoy · ${dow(eff)} ${dayNum(eff)}</span><select data-move="${esc(a.id)}" aria-label="Mover a otro día">${opts}</select><button class="btn ghost" data-unsched="${esc(a.id)}">Quitar</button></div>`
+    : `<div class="sched"><button class="btn primary" data-sched="${esc(a.id)}" data-to="${target}">➕ Agregar a Hoy · ${dow(target)} ${dayNum(target)}</button><select data-move="${esc(a.id)}" aria-label="Agregar a otro día"><option value="">Otro día…</option>${opts}</select></div>`;
+}
+
 /* ---------- tarjetas ---------- */
 function flightCard(f, mode) {
   const arr = mode === 'arrival';
@@ -143,12 +170,13 @@ function eventCard(e) {
   </div>`;
 }
 
-function activityCard(a) {
-  return `<div class="card">
+function activityCard(a, home, where) {
+  return `<div class="card${home && !effDay(a, home) ? ' off' : ''}">
     <div class="kicker">${a.kind === 'local' ? '🎶 Fuera de lo turístico' : '📌 ' + (a.optional ? 'Opcional' : 'Plan')}${a.when ? ' · ' + esc(a.when) : ''} ${a.status ? statusBadge(a.status) : ''} ${a.booking && !a.status ? `<span class="badge${a.done ? ' ok' : ''}">${esc(a.done || a.booking)}</span>` : ''}</div>
     <h3>${esc(a.title)}</h3>
     ${a.detail ? `<div class="meta">${esc(a.detail)}</div>` : ''}
     ${a.links && a.links.length ? `<div class="actions">${linkBtns(a)}</div>` : ''}
+    ${home ? schedCTA(a, home, where) : ''}
   </div>`;
 }
 
@@ -173,7 +201,7 @@ function itemHTML(it) {
   else if (it.type === 'checkin' || it.type === 'checkout') body = hotelCard(byId('hotels', it.ref), it.type);
   else if (it.type === 'meal') body = mealCard(byId('restaurants', it.ref));
   else if (it.type === 'event') body = eventCard(byId('events', it.ref));
-  else body = activityCard(it);
+  else body = activityCard(it, it.__home || S.day, 'hoy');
   return `<div class="tl t-${it.type}"><div style="position:relative"><span class="node">${icons[it.type] || '•'}</span>${body}</div></div>`;
 }
 
@@ -194,7 +222,13 @@ function viewHoy() {
     <div class="chips" id="chips">${t.days.map((x, i) => `<button class="chip${x.date === S.day ? ' on' : ''}${x.date === today ? ' today' : ''}" data-day="${x.date}"><div class="d">${dow(x.date)}</div><div class="n">${dayNum(x.date)}</div><div class="c">${esc(x.city)}</div></button>`).join('')}</div>
     <div class="dayhead"><h2>Día ${idx + 1} · ${esc(d.title)}</h2></div>
     <div class="meta" style="margin:-8px 0 14px">${longDate(d.date)}${sleep ? ` · Dormimos en <b>${esc(sleep.name)}</b>` : ''}</div>
-    ${d.items.map(itemHTML).join('')}
+    ${(() => {
+      const shown = d.items.filter((i) => i.type !== 'activity' || effDay(i, d.date) === d.date).map((i) => (i.type === 'activity' ? { ...i, __home: d.date } : i));
+      const moved = allActs().filter(({ a, home }) => home !== d.date && effDay(a, home) === d.date).map(({ a, home }) => ({ ...a, __home: home }));
+      const sugg = allActs().filter(({ a, home }) => home === d.date && !effDay(a, home));
+      return [...shown, ...moved].map(itemHTML).join('')
+        + (sugg.length ? `<div class="group">Sugerencias para este día</div><div class="card minis">${sugg.map(({ a }) => `<div class="mini"><span>${a.kind === 'local' ? '🎶' : '📌'}</span><span><b>${esc(a.title)}</b><small>${esc(a.when || (a.optional ? 'Opcional' : ''))}</small></span><button class="btn add" data-sched="${esc(a.id)}" data-to="${d.date}">➕</button></div>`).join('')}</div>` : '');
+    })()}
     ${(() => { const ps = (t.places || []).filter((p) => p.day === d.date); return ps.length ? `<div class="group">Para pasar hoy</div><div class="card minis">${ps.map((p) => placeCard(p, true)).join('')}</div>` : ''; })()}`;
 }
 
@@ -238,20 +272,21 @@ function viewLocales() {
 function viewPlanes() {
   const t = S.trip;
   const pend = [];
-  t.days.forEach((d) => d.items.forEach((i) => {
-    if (i.type === 'activity' && i.booking && !i.done && !i.optional && !/opcional/i.test(i.booking)) pend.push([d.date, '🎟️', i.title, i.booking]);
-  }));
+  allActs().forEach(({ a, home }) => {
+    const eff = effDay(a, home);
+    if (eff && a.booking && !a.done && !/opcional/i.test(a.booking)) pend.push([eff, '🎟️', a.title, a.booking]);
+  });
   t.restaurants.filter((r) => r.date && r.status === 'a reservar').forEach((r) => pend.push([r.date, '🍝', r.name, r.meal]));
   t.trains.filter((x) => x.status === 'sin comprar').forEach((x) => pend.push([x.date, '🚆', x.label, x.trainNo || 'tren']));
   pend.sort((a, b) => a[0].localeCompare(b[0]));
   const b = t.budget;
-  return `<h1 class="section">Planes</h1><p class="lead">Qué hacemos cada día. Lo marcado en amarillo necesita entrada o reserva.</p>
+  return `<h1 class="section">Planes</h1><p class="lead">Todos los planes, con sus links para reservar o comprar. Tocá <b>Agregar a Hoy</b> para sumarlo al cronograma del día, o elegí otro día.</p>
     <div class="group">Falta reservar o comprar (${pend.length})</div>
-    <div class="card minis">${pend.map(([d, ic, ti, sub]) => `<div class="mini"><span>${ic}</span><span><b>${esc(ti)}</b><small>${dow(d)} ${dayNum(d)} · ${esc(sub)}</small></span></div>`).join('')}</div>
+    <div class="card minis">${pend.map(([d, ic, ti, sub]) => `<button class="mini" data-goto="${d}"><span>${ic}</span><span><b>${esc(ti)}</b><small>${dow(d)} ${dayNum(d)} · ${esc(sub)}</small></span><span class="go">›</span></button>`).join('')}</div>
     <div class="group">Evento</div>${t.events.map(eventCard).join('')}
     ${t.days.map((d) => {
       const acts = d.items.filter((i) => i.type === 'activity');
-      return acts.length ? `<div class="group">${dow(d.date)} ${dayNum(d.date)} · ${esc(d.city)}</div>${acts.map(activityCard).join('')}` : '';
+      return acts.length ? `<div class="group">${dow(d.date)} ${dayNum(d.date)} · ${esc(d.city)}</div>${acts.map((a) => activityCard(a, d.date, 'planes')).join('')}` : '';
     }).join('')}
     ${b ? `<div class="group">Presupuesto (USD, 2 personas)</div><div class="card"><table class="budget">${b.rows.map(([c, v, n]) => `<tr${c === 'TOTAL' ? ' class="tot"' : ''}><td>${esc(c)}${n ? `<small>${esc(n)}</small>` : ''}</td><td>${esc(v)}</td></tr>`).join('')}</table><div class="note">Objetivo: ${esc(b.target)} · ${esc(b.rate)}</div></div>` : ''}`;
 }
@@ -337,9 +372,12 @@ async function openFile(btn) {
 
 /* ---------- eventos ---------- */
 document.addEventListener('click', async (e) => {
-  const el = e.target.closest('[data-file],[data-tab],[data-day],[data-city],[data-copy],[data-edit],#in,#out,#lock');
+  const el = e.target.closest('[data-goto],[data-sched],[data-unsched],[data-file],[data-tab],[data-day],[data-city],[data-copy],[data-edit],#in,#out,#lock');
   if (!el) return;
-  if (el.dataset.file) openFile(el);
+  if (el.dataset.goto) { S.day = el.dataset.goto; S.tab = 'hoy'; render(); scrollTo(0, 0); }
+  else if (el.dataset.sched) { await setSched(el.dataset.sched, el.dataset.to); S.day = el.dataset.to; toast(`Agregado al ${dow(el.dataset.to)} ${dayNum(el.dataset.to)} · está en Hoy`); render(); }
+  else if (el.dataset.unsched) { await setSched(el.dataset.unsched, ''); toast('Quitado del cronograma'); render(); }
+  else if (el.dataset.file) openFile(el);
   else if (el.dataset.tab) { S.tab = el.dataset.tab; render(); scrollTo(0, 0); }
   else if (el.dataset.city) { S.city = el.dataset.city; render(); }
   else if (el.dataset.day) { S.day = el.dataset.day; render(); }
@@ -348,6 +386,13 @@ document.addEventListener('click', async (e) => {
   else if (el.id === 'in') { try { S.user = await signIn(); render(); if (S.user) toast('Listo: ya podés editar'); } catch (err) { toast('No se pudo entrar: ' + (err.code || err.message)); } }
   else if (el.id === 'out') { await signOut(); S.user = null; render(); }
   else if (el.id === 'lock') { e.preventDefault(); localStorage.removeItem(KEY); location.reload(); }
+});
+
+document.addEventListener('change', async (e) => {
+  const el = e.target.closest('[data-move]');
+  if (!el || !el.value) return;
+  await setSched(el.dataset.move, el.value); S.day = el.value;
+  toast(`En Hoy · ${dow(el.value)} ${dayNum(el.value)}`); render();
 });
 
 /* ---------- arranque ---------- */

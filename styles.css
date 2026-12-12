@@ -168,3 +168,16 @@ table.budget tr:first-child td { border-top: 0; }
 table.budget td:last-child { text-align: right; font-weight: 700; white-space: nowrap; padding-left: 12px; }
 table.budget small { display: block; color: var(--muted); font-size: 12px; }
 table.budget tr.tot td { font-size: 16px; font-weight: 700; }
+
+/* Cronograma */
+.sched { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.sched.on span { font-weight: 700; color: var(--green); font-size: 14px; margin-right: auto; }
+.sched select { font: inherit; font-size: 14px; padding: 7px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); max-width: 100%; }
+.btn.ghost { background: none; color: var(--muted); }
+.card.off { opacity: .8; border-style: dashed; }
+.mini { align-items: center; }
+.mini > span:nth-child(2) { flex: 1; }
+.btn.add { padding: 6px 10px; }
+button.mini { width: 100%; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; font: inherit; cursor: pointer; }
+button.mini:first-child { border-top: 0; }
+.mini .go { color: var(--muted); font-size: 20px; }
