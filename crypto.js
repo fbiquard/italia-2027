@@ -39,3 +39,15 @@ export async function decryptWithKey(key, blob) {
 }
 
 export function newSalt() { return b64(crypto.getRandomValues(new Uint8Array(16))); }
+
+// Archivos (PDF de entradas, etc.): mismo esquema, bytes en vez de JSON.
+export async function encryptBytesWithKey(key, bytes) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes));
+  const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12);
+  return out; // iv (12 bytes) + texto cifrado
+}
+export async function decryptBytesWithKey(key, buf) {
+  const u = new Uint8Array(buf);
+  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.slice(0, 12) }, key, u.slice(12)));
+}

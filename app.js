@@ -1,4 +1,4 @@
-import { deriveKey, exportKey, importKey, decryptWithKey, encryptWithKey } from './crypto.js';
+import { deriveKey, exportKey, importKey, decryptWithKey, encryptWithKey, decryptBytesWithKey } from './crypto.js';
 import { loadBlob, hasFirebase, currentUser, signIn, signOut, saveBlob } from './store.js';
 
 const KEY = 'italia27.key';
@@ -123,7 +123,7 @@ function eventCard(e) {
       ${field('Dirección', esc(e.address), true)}
     </div>
     ${e.notes ? `<div class="note">${esc(e.notes)}</div>` : ''}
-    <div class="actions">${mapBtn(e.place + ' Roma', e.address)}${editBtn(e.id)}</div>
+    <div class="actions">${(e.files || []).map((f, i) => `<button class="btn primary" data-file="${esc(e.id)}:${i}">🎟️ ${esc(f.label)}</button>`).join('')}${mapBtn(e.place + ' Roma', e.address)}${editBtn(e.id)}</div>
   </div>`;
 }
 
@@ -285,11 +285,32 @@ function openEdit(id) {
   });
 }
 
+/* ---------- archivos cifrados (entradas) ---------- */
+async function openFile(btn) {
+  const [id, i] = btn.dataset.file.split(':');
+  const f = find(id)[1].files[+i];
+  const label = btn.textContent;
+  btn.textContent = 'Abriendo…';
+  try {
+    const r = await fetch(f.file);
+    if (!r.ok) throw new Error('no se pudo bajar');
+    const bytes = await decryptBytesWithKey(S.key, await r.arrayBuffer());
+    const url = URL.createObjectURL(new Blob([bytes], { type: f.type }));
+    const a = document.createElement('a');
+    a.href = url; a.target = '_blank'; a.rel = 'noopener';
+    if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) a.download = f.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (err) { toast('No se pudo abrir: ' + err.message); }
+  btn.textContent = label;
+}
+
 /* ---------- eventos ---------- */
 document.addEventListener('click', async (e) => {
-  const el = e.target.closest('[data-tab],[data-day],[data-city],[data-copy],[data-edit],#in,#out,#lock');
+  const el = e.target.closest('[data-file],[data-tab],[data-day],[data-city],[data-copy],[data-edit],#in,#out,#lock');
   if (!el) return;
-  if (el.dataset.tab) { S.tab = el.dataset.tab; render(); scrollTo(0, 0); }
+  if (el.dataset.file) openFile(el);
+  else if (el.dataset.tab) { S.tab = el.dataset.tab; render(); scrollTo(0, 0); }
   else if (el.dataset.city) { S.city = el.dataset.city; render(); }
   else if (el.dataset.day) { S.day = el.dataset.day; render(); }
   else if (el.dataset.copy) { e.preventDefault(); navigator.clipboard?.writeText(el.dataset.copy); el.classList.add('copied'); toast('Copiado'); }
