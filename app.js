@@ -117,8 +117,9 @@ function eventCard(e) {
     <div class="kicker">🏉 ${esc(e.time)} · ${esc(e.place)} <span class="badge ${ok ? 'ok' : 'red'}">${esc(e.status)}</span></div>
     <h3>${esc(e.title)}</h3>
     <div class="grid2">
-      ${field('Entradas', e.tickets ? esc(e.tickets) : '<span class="pending">a cargar</span>')}
-      ${field('Sector / asientos', e.sector || e.seats ? esc([e.sector, e.seats].filter(Boolean).join(' · ')) : '<span class="pending">a cargar</span>')}
+      ${field('Sector / asientos', e.sector || e.seats ? esc([e.sector, e.seats].filter(Boolean).join(' · ')) : '<span class="pending">a cargar</span>', true)}
+      ${field('Entradas', e.tickets ? esc(e.tickets) : '<span class="pending">a cargar</span>', true)}
+      ${e.price ? field('Precio', esc(e.price), true) : ''}
       ${field('Dirección', esc(e.address), true)}
     </div>
     ${e.notes ? `<div class="note">${esc(e.notes)}</div>` : ''}
@@ -257,7 +258,7 @@ const FORMS = {
   hotels: [['ref', 'Nº de reserva'], ['checkInTime', 'Check-in'], ['checkOutTime', 'Check-out'], ['address', 'Dirección'], ['phone', 'Teléfono'], ['room', 'Habitación'], ['notes', 'Notas', 'area']],
   restaurants: [['status', 'Estado (a reservar / reservado / sin reserva)'], ['date', 'Fecha', 'date'], ['time', 'Hora', 'time'], ['meal', 'Comida'], ['resRef', 'Código de reserva'], ['booking', 'Notas de reserva', 'area']],
   places: [['name', 'Nombre'], ['address', 'Dirección'], ['day', 'Día sugerido', 'date'], ['why', 'Por qué ir', 'area'], ['tip', 'Dato', 'area']],
-  events: [['status', 'Estado (entradas sin comprar / entradas compradas)'], ['time', 'Hora', 'time'], ['tickets', 'Entradas (dónde están / código)'], ['sector', 'Sector'], ['seats', 'Asientos'], ['notes', 'Notas', 'area']],
+  events: [['status', 'Estado (entradas sin comprar / entradas compradas)'], ['time', 'Hora', 'time'], ['tickets', 'Entradas (dónde están / código)'], ['sector', 'Sector'], ['seats', 'Asientos'], ['price', 'Precio'], ['notes', 'Notas', 'area']],
 };
 const getP = (o, p) => p.split('.').reduce((a, k) => a?.[k], o);
 const setP = (o, p, v) => { const ks = p.split('.'); const last = ks.pop(); ks.reduce((a, k) => (a[k] ||= {}), o)[last] = v; };

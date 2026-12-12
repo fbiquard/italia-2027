@@ -110,7 +110,7 @@ p.lead { color: var(--muted); margin: 0 0 16px; }
 .code.copied { border-color: var(--green); color: var(--green); }
 
 .pending { color: var(--amber); font-weight: 600; }
-.badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--amber-soft); color: var(--amber); }
+.badge { display: inline-block; white-space: nowrap; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--amber-soft); color: var(--amber); }
 .badge.ok { background: var(--green-soft); color: var(--green); }
 .badge.red { background: var(--accent-soft); color: var(--accent); }
 
