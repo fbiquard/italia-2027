@@ -1,0 +1,12 @@
+name = "italia27-chat"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+# Única página que puede usar este proxy.
+ALLOWED_ORIGIN = "https://fbiquard.github.io"
+
+# Secretos (NO van acá; se cargan con wrangler, ver worker/README.md):
+#   ANTHROPIC_API_KEY  – la key de la API de Claude
+#   APP_TOKEN          – sale de: TRIP_PASS='…' node scripts/chat-token.mjs

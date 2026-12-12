@@ -21,3 +21,14 @@ App web del viaje de Fede y Félix a Italia (25 feb – 9 mar 2027), pensada par
 ## Archivos
 
 `index.html`, `app.js` (vistas), `store.js` (Firestore o copia estática), `crypto.js`, `sw.js` (uso sin señal), `firestore.rules`.
+
+## Chat de sugerencias (Claude)
+
+El botón 💬 abre un chat para que Félix sugiera lugares. Claude responde y lo que sugiere se agrega directo
+a la app (Planes, Comidas o Locales), marcado “Sugerido por Félix” y con un botón para quitarlo.
+
+- La app le habla a un Cloudflare Worker (`worker/`), que tiene la API key como secreto. Ver `worker/README.md`.
+- La URL del Worker va en `chat-config.js`. Mientras sea `null`, el chat avisa que no está conectado.
+- Sin Firebase, las sugerencias quedan solo en el celular donde se hicieron. Con Firebase y sesión iniciada
+  se guardan cifradas en el viaje y las ven todos (la cuenta de Google de quien sugiere tiene que estar en
+  `config/editors`).

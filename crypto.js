@@ -51,3 +51,9 @@ export async function decryptBytesWithKey(key, buf) {
   const u = new Uint8Array(buf);
   return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.slice(0, 12) }, key, u.slice(12)));
 }
+
+// Token para el proxy del chat: SHA-256 de la clave derivada (no permite volver a la clave).
+export async function chatToken(rawKeyB64) {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('italia27-chat|' + rawKeyB64));
+  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}

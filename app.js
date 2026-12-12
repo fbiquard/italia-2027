@@ -1,4 +1,5 @@
-import { deriveKey, exportKey, importKey, decryptWithKey, encryptWithKey, decryptBytesWithKey } from './crypto.js';
+import { deriveKey, exportKey, importKey, decryptWithKey, encryptWithKey, decryptBytesWithKey, chatToken } from './crypto.js';
+import { CHAT_URL } from './chat-config.js';
 import { loadBlob, hasFirebase, currentUser, signIn, signOut, saveBlob } from './store.js';
 
 const KEY = 'italia27.key';
@@ -65,6 +66,79 @@ function schedCTA(a, home, where) {
   return eff
     ? `<div class="sched on"><span>✓ En Hoy · ${dow(eff)} ${dayNum(eff)}</span><select data-move="${esc(a.id)}" aria-label="Mover a otro día">${opts}</select><button class="btn ghost" data-unsched="${esc(a.id)}">Quitar</button></div>`
     : `<div class="sched"><button class="btn primary" data-sched="${esc(a.id)}" data-to="${target}">➕ Agregar a Hoy · ${dow(target)} ${dayNum(target)}</button><select data-move="${esc(a.id)}" aria-label="Agregar a otro día"><option value="">Otro día…</option>${opts}</select></div>`;
+}
+
+/* ---------- sugerencias de Félix (chat con Claude) ---------- */
+// Lo que sugiere Félix se agrega directo. Sin Firebase queda en este celular (localStorage);
+// con Firebase y sesión iniciada se guarda cifrado en el viaje y lo ven todos.
+const SUG = 'italia27.sug';
+const localSug = () => JSON.parse(localStorage.getItem(SUG) || '[]');
+const fxBadge = (o) => (o.by ? ' <span class="badge fx">💡 Sugerido por Félix</span>' : '');
+const fxDel = (o) => (o.by ? `<button class="btn ghost" data-delsug="${esc(o.id)}">Quitar sugerencia</button>` : '');
+
+// Convierte una sugerencia del chat en un plan, comida o local dentro del viaje. Devuelve dónde quedó.
+function materialize(trip, s, id) {
+  const days = trip.days.filter((d) => d.city === s.ciudad);
+  if (!days.length) return null; // ciudad que no está en el viaje
+  const day = days.find((d) => d.date === s.dia);
+  const links = /^https:\/\//.test(s.link || '') ? [{ label: 'Sitio oficial', url: s.link }] : [];
+  const base = { id, by: 'Félix' };
+  if (s.tipo === 'plan') {
+    const home = day || days[0];
+    if (!home) return null;
+    home.items.push({ ...base, type: 'activity', title: s.nombre, detail: [s.detalle, s.direccion].filter(Boolean).join(' · '), cat: trip.planCats?.[s.categoria] ? s.categoria : 'paseo', links, optional: !day });
+    return { tipo: 'plan', date: home.date, scheduled: !!day };
+  }
+  if (s.tipo === 'comida') {
+    trip.restaurants.push({ ...base, city: s.ciudad, name: s.nombre, date: day ? day.date : null, meal: day ? 'Comida' : 'Sugerencia', why: s.detalle, address: s.direccion || null, status: null, booking: links.length ? '' : null, links });
+    if (day) day.items.push({ type: 'meal', ref: id });
+    return { tipo: 'comida', date: day?.date || null };
+  }
+  trip.places.push({ ...base, city: s.ciudad, cat: trip.placeCats[s.categoria] ? s.categoria : 'alpaso', name: s.nombre, address: s.direccion || '', why: s.detalle, tip: null, day: day ? day.date : null, links });
+  return { tipo: 'local', city: s.ciudad, date: day?.date || null };
+}
+function unmaterialize(trip, id) {
+  trip.days.forEach((d) => { d.items = d.items.filter((i) => i.id !== id && i.ref !== id); });
+  trip.restaurants = trip.restaurants.filter((r) => r.id !== id);
+  trip.places = trip.places.filter((p) => p.id !== id);
+}
+const canSave = () => hasFirebase() && S.user;
+async function persist() { S.blob = await saveBlob(await encryptWithKey(S.key, S.blob.salt, S.trip), S.user?.email); }
+
+// Al abrir: suma las sugerencias guardadas en este celular. Si hay sesión de Firebase, las pasa al viaje.
+async function loadLocalSug() {
+  const list = localSug().filter((x) => !find(x.id)[1]);
+  list.forEach((x) => materialize(S.trip, x.s, x.id));
+  if (list.length && canSave()) {
+    try { await persist(); localStorage.removeItem(SUG); } catch (err) { console.warn(err); }
+  }
+}
+async function addSuggestions(sugs) {
+  const added = [];
+  for (const s of sugs) {
+    const id = 'fx-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const where = materialize(S.trip, s, id);
+    if (!where) continue;
+    added.push({ id, name: s.nombre, ...where });
+    if (!canSave()) localStorage.setItem(SUG, JSON.stringify([...localSug(), { id, s, at: new Date().toISOString() }]));
+  }
+  if (added.length && canSave()) { try { await persist(); } catch (err) { toast('Quedó solo en este celular: ' + (err.code || err.message)); } }
+  return added;
+}
+async function delSuggestion(id) {
+  unmaterialize(S.trip, id);
+  localStorage.setItem(SUG, JSON.stringify(localSug().filter((x) => x.id !== id)));
+  if (canSave()) { try { await persist(); } catch (err) { toast('No se pudo guardar: ' + (err.code || err.message)); } }
+}
+
+// Resumen de lo que ya está cargado, para que Claude no repita y elija bien el día.
+function tripContext() {
+  const t = S.trip;
+  const name = (i) => i.type === 'activity' ? i.title : i.type === 'meal' ? 'comida: ' + (byId('restaurants', i.ref)?.name || '') : i.type === 'event' ? (byId('events', i.ref)?.title || 'rugby') : i.type === 'train' ? 'tren ' + (byId('trains', i.ref)?.label || '') : i.type === 'checkin' ? 'check-in ' + (byId('hotels', i.ref)?.name || '') : i.type;
+  const days = t.days.map((d) => `${d.date} (${dow(d.date)}) ${d.city}: ${d.items.map(name).join('; ')}`).join('\n');
+  const alts = t.restaurants.filter((r) => !r.date).map((r) => `${r.name} (${r.city})`).join('; ');
+  const places = t.places.map((p) => `${p.name} (${p.city})`).join('; ');
+  return `${days}\n\nRestaurantes de reserva/plan B: ${alts}\nLocales ya cargados: ${places}`;
 }
 
 /* ---------- tarjetas ---------- */
@@ -139,7 +213,7 @@ function hotelCard(h, mode) {
 
 function mealCard(r) {
   return `<div class="card">
-    <div class="kicker">🍝 ${esc(r.meal)}${r.time ? ' ' + esc(r.time) : ''} · ${esc(r.city)} ${statusBadge(r.status)}</div>
+    <div class="kicker">🍝 ${esc(r.meal)}${r.time ? ' ' + esc(r.time) : ''} · ${esc(r.city)} ${r.status ? statusBadge(r.status) : ''}${fxBadge(r)}</div>
     <h3>${esc(r.name)}</h3>
     <div class="meta">${esc(r.address)}</div>
     <p>${esc(r.why)}</p>
@@ -148,8 +222,8 @@ function mealCard(r) {
       ${r.time ? field('Hora', esc(r.time)) : ''}
       ${r.resRef ? field('Reserva', code(r.resRef)) : ''}
     </div>
-    <div class="note">${esc(r.booking)}</div>
-    <div class="actions">${mapBtn(r.name, r.address)}${telBtn(r.phone)}${r.email ? `<a class="btn" href="mailto:${esc(r.email)}">✉️ Mail</a>` : ''}${editBtn(r.id)}</div>
+    ${r.booking ? `<div class="note">${esc(r.booking)}</div>` : ''}
+    <div class="actions">${r.links?.length ? linkBtns(r) : ''}${mapBtn(r.name, r.address)}${telBtn(r.phone)}${r.email ? `<a class="btn" href="mailto:${esc(r.email)}">✉️ Mail</a>` : ''}${editBtn(r.id)}${fxDel(r)}</div>
   </div>`;
 }
 
@@ -172,10 +246,10 @@ function eventCard(e) {
 
 function activityCard(a, home, where) {
   return `<div class="card${home && !effDay(a, home) ? ' off' : ''}">
-    <div class="kicker">${(S.trip.planCats?.[a.cat] || ['📌'])[0]} ${a.kind === 'local' ? 'Fuera de lo turístico' : (a.optional ? 'Opcional' : (S.trip.planCats?.[a.cat] || ['', 'Plan'])[1])}${a.when ? ' · ' + esc(a.when) : ''} ${a.status ? statusBadge(a.status) : ''} ${a.booking && !a.status ? `<span class="badge${a.done ? ' ok' : ''}">${esc(a.done || a.booking)}</span>` : ''}</div>
+    <div class="kicker">${(S.trip.planCats?.[a.cat] || ['📌'])[0]} ${a.kind === 'local' ? 'Fuera de lo turístico' : (a.optional ? 'Opcional' : (S.trip.planCats?.[a.cat] || ['', 'Plan'])[1])}${a.when ? ' · ' + esc(a.when) : ''} ${a.status ? statusBadge(a.status) : ''} ${a.booking && !a.status ? `<span class="badge${a.done ? ' ok' : ''}">${esc(a.done || a.booking)}</span>` : ''}${fxBadge(a)}</div>
     <h3>${esc(a.title)}</h3>
     ${a.detail ? `<div class="meta">${esc(a.detail)}</div>` : ''}
-    ${a.links && a.links.length ? `<div class="actions">${linkBtns(a)}</div>` : ''}
+    ${(a.links && a.links.length) || a.by ? `<div class="actions">${linkBtns(a)}${fxDel(a)}</div>` : ''}
     ${home ? schedCTA(a, home, where) : ''}
   </div>`;
 }
@@ -184,12 +258,12 @@ function placeCard(p, compact) {
   const [ic, cat] = S.trip.placeCats[p.cat] || ['📍', p.cat];
   if (compact) return `<a class="mini" href="${maps(p.name + ', ' + p.address)}" target="_blank" rel="noopener"><span>${ic}</span><span><b>${esc(p.name)}</b><small>${esc(cat)}${p.tip ? ' · ' + esc(p.tip) : ''}</small></span></a>`;
   return `<div class="card">
-    <div class="kicker">${ic} ${esc(cat)}${p.day ? ` <span class="badge ok">${dow(p.day)} ${dayNum(p.day)}</span>` : ''}</div>
+    <div class="kicker">${ic} ${esc(cat)}${p.day ? ` <span class="badge ok">${dow(p.day)} ${dayNum(p.day)}</span>` : ''}${fxBadge(p)}</div>
     <h3>${esc(p.name)}</h3>
-    <div class="meta">${esc(p.address)}</div>
+    ${p.address ? `<div class="meta">${esc(p.address)}</div>` : ''}
     <p>${esc(p.why)}</p>
     ${p.tip ? `<div class="note">💡 ${esc(p.tip)}</div>` : ''}
-    <div class="actions">${mapBtn(p.name, p.address)}${editBtn(p.id)}</div>
+    <div class="actions">${p.links?.length ? linkBtns(p) : ''}${mapBtn(p.name, p.address)}${editBtn(p.id)}${fxDel(p)}</div>
   </div>`;
 }
 
@@ -327,6 +401,7 @@ function render() {
     <main class="wrap">${tab[3]()}
       <div class="foot">Actualizado ${esc((S.blob.updatedAt || S.trip.updated || '').slice(0, 10))}${S.source === 'cache' ? ' · sin conexión, copia guardada' : ''}${S.user ? ' · editando como ' + esc(S.user.displayName || S.user.email || '') : ''}<br><a href="#" id="lock">Bloquear en este celular</a></div>
     </main>
+    <button id="chatbtn" aria-label="Chat de sugerencias">💬</button>
     <nav class="tabs"><div class="wrap">${TABS.map(([id, i, l]) => `<button data-tab="${id}" class="${id === S.tab ? 'on' : ''}"><span class="i">${i}</span>${l}</button>`).join('')}</div></nav>`;
   document.querySelectorAll('.filters .seg button.on').forEach((b) => { b.parentElement.scrollLeft = b.offsetLeft - b.parentElement.offsetLeft - 16; });
   const on = document.querySelector('.chip.on');
@@ -387,10 +462,67 @@ async function openFile(btn) {
   btn.textContent = label;
 }
 
+/* ---------- chat ---------- */
+const CHAT = 'italia27.chat';
+const chatLog = () => JSON.parse(localStorage.getItem(CHAT) || '[]');
+const saveLog = (l) => localStorage.setItem(CHAT, JSON.stringify(l.slice(-30)));
+
+function addedHTML(list) {
+  return list.map((x) => {
+    const go = x.date ? `data-goto="${x.date}"` : x.tipo === 'local' ? `data-gocity="${esc(x.city)}"` : 'data-tab="comidas"';
+    const where = x.tipo === 'local' ? `Locales · ${esc(x.city)}` : x.date ? `${x.tipo === 'plan' && !x.scheduled ? 'Sugerencia del ' : ''}${dow(x.date)} ${dayNum(x.date)}` : 'Comidas · plan B';
+    return `<button class="added" ${go} data-close><b>✓ ${esc(x.name)}</b><small>${where} ›</small></button>`;
+  }).join('');
+}
+function chatMsgs() {
+  const log = chatLog();
+  if (!log.length) return `<div class="bubble a">¡Hola Félix! Contame qué te gustaría hacer o conocer en Italia (un lugar, una comida, un partido…) y lo agrego a la app.</div>`;
+  return log.map((m) => `<div class="bubble ${m.role === 'user' ? 'u' : 'a'}">${esc(m.content)}${m.added?.length ? `<div class="addlist">${addedHTML(m.added)}</div>` : ''}</div>`).join('');
+}
+function openChat() {
+  const bd = document.createElement('div'); bd.className = 'backdrop'; bd.id = 'chat';
+  bd.innerHTML = `<div class="sheet chat"><div class="chathead"><h3>💬 Sugerencias de Félix</h3><button class="btn ghost" data-x>Cerrar</button></div>
+    <div class="msgs">${CHAT_URL ? chatMsgs() : '<div class="bubble a">El chat todavía no está conectado: falta que Fede publique el proxy (ver worker/README.md en el repo).</div>'}</div>
+    ${CHAT_URL ? `<form class="ask"><input name="q" autocomplete="off" placeholder="Ej: quiero ver un partido de la Roma" maxlength="1500"><button class="btn primary">Enviar</button></form>
+    <div class="meta">Lo que sugieras se agrega directo, marcado “Sugerido por Félix”.${hasFirebase() ? '' : ' Por ahora queda solo en este celular.'} <a href="#" data-clearchat>Borrar charla</a></div>` : ''}</div>`;
+  document.body.appendChild(bd);
+  const box = bd.querySelector('.msgs'); box.scrollTop = box.scrollHeight;
+  bd.addEventListener('click', (e) => {
+    if (e.target === bd || e.target.closest('[data-x],[data-close]')) bd.remove();
+    if (e.target.closest('[data-clearchat]')) { e.preventDefault(); saveLog([]); box.innerHTML = chatMsgs(); }
+  });
+  bd.querySelector('form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const q = e.target.q.value.trim(); if (!q) return;
+    const btn = e.target.querySelector('button'); e.target.q.value = ''; btn.disabled = true;
+    const log = [...chatLog(), { role: 'user', content: q }]; saveLog(log);
+    box.innerHTML = chatMsgs() + '<div class="bubble a typing">Pensando…</div>'; box.scrollTop = box.scrollHeight;
+    try {
+      const r = await fetch(CHAT_URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-app-token': await chatToken(await exportKey(S.key)) },
+        body: JSON.stringify({ messages: log.map(({ role, content }) => ({ role, content })), context: tripContext() }),
+      });
+      const out = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(out.error || `error ${r.status}`);
+      const added = await addSuggestions(out.suggestions || []);
+      saveLog([...log, { role: 'assistant', content: out.reply || 'Listo.', added }]);
+      if (added.length) render();
+    } catch (err) {
+      saveLog(log.slice(0, -1)); e.target.q.value = q;
+      toast('No pude hablar con Claude: ' + err.message);
+    }
+    box.innerHTML = chatMsgs(); box.scrollTop = box.scrollHeight; btn.disabled = false;
+  });
+}
+
 /* ---------- eventos ---------- */
 document.addEventListener('click', async (e) => {
-  const el = e.target.closest('[data-pcity],[data-pcat],[data-pclear],[data-goto],[data-sched],[data-unsched],[data-file],[data-tab],[data-day],[data-city],[data-copy],[data-edit],#in,#out,#lock');
+  const el = e.target.closest('#chatbtn,[data-delsug],[data-gocity],[data-pcity],[data-pcat],[data-pclear],[data-goto],[data-sched],[data-unsched],[data-file],[data-tab],[data-day],[data-city],[data-copy],[data-edit],#in,#out,#lock');
   if (!el) return;
+  if (el.id === 'chatbtn') { openChat(); return; }
+  if (el.dataset.delsug) { if (confirm('¿Quitar esta sugerencia de la app?')) { await delSuggestion(el.dataset.delsug); toast('Sugerencia quitada'); render(); } return; }
+  if (el.dataset.gocity) { S.city = el.dataset.gocity; S.tab = 'locales'; render(); scrollTo(0, 0); return; }
   if (el.dataset.pcity !== undefined) { S.pCity = el.dataset.pcity; render(); }
   else if (el.dataset.pcat !== undefined) { S.pCat = el.dataset.pcat; render(); }
   else if (el.hasAttribute('data-pclear')) { e.preventDefault(); S.pCity = S.pCat = ''; render(); }
@@ -435,6 +567,7 @@ function lockScreen(msg = '') {
 
 async function start() {
   S.user = await currentUser().catch(() => null);
+  await loadLocalSug();
   render();
 }
 
