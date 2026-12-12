@@ -189,7 +189,7 @@ function trainCard(t) {
       <div class="meta">${esc(l.cls)}${l.seats ? ' · ' + esc(l.seats) : ''}</div>
       <div class="meta">${l.codes.map(([n, c]) => `${esc(n)} ${code(c)}`).join(' &nbsp; ')}</div></div>`).join('')}
     ${t.notes ? `<div class="note">${esc(t.notes)}</div>` : ''}
-    <div class="actions">${mapBtn(t.from.name, t.from.address)}${editBtn(t.id)}</div>
+    <div class="actions">${(t.files || []).map((f, i) => `<button class="btn primary" data-file="${esc(t.id)}:${i}">🎫 ${esc(f.label)}</button>`).join('')}${mapBtn(t.from.name, t.from.address)}${editBtn(t.id)}</div>
   </div>`;
 }
 
