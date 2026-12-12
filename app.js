@@ -34,6 +34,10 @@ function code(v) { return v ? `<span class="code" data-copy="${esc(v)}">${esc(v)
 function field(label, value, wide) { return `<div class="field${wide ? ' wide' : ''}"><div class="l">${label}</div><div class="v">${value}</div></div>`; }
 function mapBtn(name, addr) { return addr || name ? `<a class="btn" href="${maps([name, addr].filter(Boolean).join(', '))}" target="_blank" rel="noopener">📍 Mapa</a>` : ''; }
 function telBtn(p) { return p ? `<a class="btn" href="${tel(p)}">📞 Llamar</a>` : ''; }
+function linkBtns(o) {
+  return (o.links || []).map((l) => `<a class="btn" href="${esc(l.url)}" target="_blank" rel="noopener">🔗 ${esc(l.label)}</a>`).join('');
+}
+function linkNote(o) { return o.linkNote ? `<div class="note">🔗 ${esc(o.linkNote)}</div>` : ''; }
 function editBtn(id) { return S.user ? `<button class="btn edit" data-edit="${esc(id)}">Editar</button>` : ''; }
 
 /* ---------- tarjetas ---------- */
@@ -57,7 +61,8 @@ function flightCard(f, mode) {
       ${f.price ? field('Precio', esc(f.price), true) : ''}
     </div>
     ${f.notes ? `<div class="note">${esc(f.notes)}</div>` : ''}
-    <div class="actions">${mapBtn(f.from.name, f.from.address)}${editBtn(f.id)}</div>
+    ${linkNote(f)}
+    <div class="actions">${linkBtns(f)}${mapBtn(f.from.name, f.from.address)}${editBtn(f.id)}</div>
   </div>`;
 }
 
@@ -100,7 +105,8 @@ function hotelCard(h, mode) {
       ${short ? '' : field('Dirección', h.address ? esc(h.address) : `<span class="pending">${esc(h.addressHint || 'a cargar')}</span>`, true)}
     </div>
     ${!short && h.notes ? `<div class="note">${esc(h.notes)}</div>` : ''}
-    <div class="actions">${mapBtn(h.name + ' ' + h.city, h.address)}${telBtn(h.phone)}${editBtn(h.id)}</div>
+    ${!short ? linkNote(h) : ''}
+    <div class="actions">${short ? '' : linkBtns(h)}${mapBtn(h.name + ' ' + h.city, h.address)}${telBtn(h.phone)}${!short && h.email ? `<a class="btn" href="mailto:${esc(h.email)}">✉️ Mail</a>` : ''}${editBtn(h.id)}</div>
   </div>`;
 }
 
@@ -132,15 +138,17 @@ function eventCard(e) {
       ${field('Dirección', esc(e.address), true)}
     </div>
     ${e.notes ? `<div class="note">${esc(e.notes)}</div>` : ''}
-    <div class="actions">${(e.files || []).map((f, i) => `<button class="btn primary" data-file="${esc(e.id)}:${i}">🎟️ ${esc(f.label)}</button>`).join('')}${mapBtn(e.place + ' Roma', e.address)}${editBtn(e.id)}</div>
+    ${linkNote(e)}
+    <div class="actions">${linkBtns(e)}${(e.files || []).map((f, i) => `<button class="btn primary" data-file="${esc(e.id)}:${i}">🎟️ ${esc(f.label)}</button>`).join('')}${mapBtn(e.place + ' Roma', e.address)}${editBtn(e.id)}</div>
   </div>`;
 }
 
 function activityCard(a) {
   return `<div class="card">
-    <div class="kicker">📌 ${a.optional ? 'Opcional' : 'Plan'} ${a.booking ? `<span class="badge${a.done ? ' ok' : ''}">${esc(a.done || a.booking)}</span>` : ''}</div>
+    <div class="kicker">${a.kind === 'local' ? '🎶 Fuera de lo turístico' : '📌 ' + (a.optional ? 'Opcional' : 'Plan')}${a.when ? ' · ' + esc(a.when) : ''} ${a.status ? statusBadge(a.status) : ''} ${a.booking && !a.status ? `<span class="badge${a.done ? ' ok' : ''}">${esc(a.done || a.booking)}</span>` : ''}</div>
     <h3>${esc(a.title)}</h3>
     ${a.detail ? `<div class="meta">${esc(a.detail)}</div>` : ''}
+    ${a.links && a.links.length ? `<div class="actions">${linkBtns(a)}</div>` : ''}
   </div>`;
 }
 
