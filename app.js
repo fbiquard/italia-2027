@@ -25,6 +25,11 @@ function toast(msg) {
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
   document.body.appendChild(t); setTimeout(() => t.remove(), 1800);
 }
+function statusBadge(st) {
+  if (!st) return '';
+  const ok = /^(comprad|reservad|pagad)/i.test(st), neutral = /no se reserva|en el momento|alternativa/i.test(st);
+  return `<span class="badge ${ok ? 'ok' : neutral ? 'grey' : ''}">${esc(st)}</span>`;
+}
 function code(v) { return v ? `<span class="code" data-copy="${esc(v)}">${esc(v)}</span>` : '<span class="pending">a cargar</span>'; }
 function field(label, value, wide) { return `<div class="field${wide ? ' wide' : ''}"><div class="l">${label}</div><div class="v">${value}</div></div>`; }
 function mapBtn(name, addr) { return addr || name ? `<a class="btn" href="${maps([name, addr].filter(Boolean).join(', '))}" target="_blank" rel="noopener">📍 Mapa</a>` : ''; }
@@ -49,6 +54,7 @@ function flightCard(f, mode) {
       ${f.cabin ? field('Clase', esc(f.cabin), true) : ''}
       ${f.bags ? field('Equipaje', esc(f.bags), true) : ''}
       ${field('Asientos', f.seats ? esc(f.seats) : '<span class="pending">sin elegir</span>')}
+      ${f.price ? field('Precio', esc(f.price), true) : ''}
     </div>
     ${f.notes ? `<div class="note">${esc(f.notes)}</div>` : ''}
     <div class="actions">${mapBtn(f.from.name, f.from.address)}${editBtn(f.id)}</div>
@@ -57,7 +63,8 @@ function flightCard(f, mode) {
 
 function trainCard(t) {
   return `<div class="card">
-    <div class="kicker">🚆 Tren${t.company ? ' · ' + esc(t.company) : ''}${t.trainNo ? ' ' + esc(t.trainNo) : ''}</div>
+    <div class="kicker">🚆 Tren${t.trainNo ? ' · ' + esc(t.trainNo) : ''} ${statusBadge(t.status)}</div>
+    ${t.company ? `<div class="meta">${esc(t.company)}</div>` : ''}
     <h3>${esc(t.label)}</h3>
     <div class="times">
       <div><div class="hh">${pend(t.depart, '--:--')}</div><div class="pl">Salida</div></div>
@@ -69,6 +76,7 @@ function trainCard(t) {
       ${field('Bajo en', esc(t.to.name), true)}
       ${field('Reserva', code(t.ref))}
       ${field('Coche / asientos', t.coach || t.seats ? esc([t.coach && 'Coche ' + t.coach, t.seats].filter(Boolean).join(' · ')) : '<span class="pending">a cargar</span>')}
+      ${t.price ? field('Precio', esc(t.price), true) : ''}
     </div>
     ${t.notes ? `<div class="note">${esc(t.notes)}</div>` : ''}
     <div class="actions">${mapBtn(t.from.name, t.from.address)}${editBtn(t.id)}</div>
@@ -87,6 +95,8 @@ function hotelCard(h, mode) {
       ${short ? field('Check-out', esc(h.checkOutTime)) : field('Check-in', esc(h.checkInTime)) + field('Check-out', esc(h.checkOutTime))}
       ${short ? '' : field('Reserva', h.ref ? code(h.ref) : `<span class="pending">${h.via === 'Booking' ? 'ver app de Booking' : 'a cargar'}</span>`)}
       ${short ? '' : field('Precio', esc(h.price) + (h.payment ? `<div class="meta">${esc(h.payment)}</div>` : ''))}
+      ${short ? '' : field('Reservado en', esc(h.via || ''))}
+      ${short || !h.cancel ? '' : field('Cancelación', esc(h.cancel), true)}
       ${short ? '' : field('Dirección', h.address ? esc(h.address) : `<span class="pending">${esc(h.addressHint || 'a cargar')}</span>`, true)}
     </div>
     ${!short && h.notes ? `<div class="note">${esc(h.notes)}</div>` : ''}
@@ -95,14 +105,13 @@ function hotelCard(h, mode) {
 }
 
 function mealCard(r) {
-  const ok = r.status === 'reservado';
   return `<div class="card">
-    <div class="kicker">🍝 ${esc(r.meal)} · ${esc(r.city)} <span class="badge ${ok ? 'ok' : ''}">${esc(r.status)}</span></div>
+    <div class="kicker">🍝 ${esc(r.meal)}${r.time ? ' ' + esc(r.time) : ''} · ${esc(r.city)} ${statusBadge(r.status)}</div>
     <h3>${esc(r.name)}</h3>
     <div class="meta">${esc(r.address)}</div>
     <p>${esc(r.why)}</p>
     <div class="grid2">
-      ${field('Qué pedir', esc(r.order), true)}
+      ${r.order && r.order !== '—' ? field('Qué pedir', esc(r.order), true) : ''}
       ${r.time ? field('Hora', esc(r.time)) : ''}
       ${r.resRef ? field('Reserva', code(r.resRef)) : ''}
     </div>
@@ -129,7 +138,7 @@ function eventCard(e) {
 
 function activityCard(a) {
   return `<div class="card">
-    <div class="kicker">📌 Plan ${a.booking ? `<span class="badge">${esc(a.booking)}</span>` : ''}</div>
+    <div class="kicker">📌 ${a.optional ? 'Opcional' : 'Plan'} ${a.booking ? `<span class="badge${a.done ? ' ok' : ''}">${esc(a.done || a.booking)}</span>` : ''}</div>
     <h3>${esc(a.title)}</h3>
     ${a.detail ? `<div class="meta">${esc(a.detail)}</div>` : ''}
   </div>`;
@@ -202,9 +211,11 @@ function viewHoteles() {
 function viewComidas() {
   const t = S.trip;
   const byCity = {};
-  t.restaurants.slice().sort((a, b) => a.date.localeCompare(b.date)).forEach((r) => (byCity[r.city] ||= []).push(r));
+  const planned = t.restaurants.filter((r) => r.date), alts = t.restaurants.filter((r) => !r.date);
+  planned.sort((a, b) => a.date.localeCompare(b.date)).forEach((r) => (byCity[r.city] ||= []).push(r));
   return `<h1 class="section">Comidas</h1><p class="lead">Dónde comemos en cada ciudad.</p>
-    ${Object.entries(byCity).map(([c, rs]) => `<div class="group">${esc(c)}</div>` + rs.map((r) => `<div class="meta" style="margin:0 0 6px">${longDate(r.date)}</div>${mealCard(r)}`).join('')).join('')}`;
+    ${Object.entries(byCity).map(([c, rs]) => `<div class="group">${esc(c)}</div>` + rs.map((r) => `<div class="meta" style="margin:0 0 6px">${longDate(r.date)}</div>${mealCard(r)}`).join('')).join('')}
+    ${alts.length ? `<div class="group">Alternativas y plan B</div>${alts.map((r) => mealCard(r)).join('')}` : ''}`;
 }
 
 function viewLocales() {
@@ -218,12 +229,23 @@ function viewLocales() {
 
 function viewPlanes() {
   const t = S.trip;
+  const pend = [];
+  t.days.forEach((d) => d.items.forEach((i) => {
+    if (i.type === 'activity' && i.booking && !i.done && !i.optional && !/opcional/i.test(i.booking)) pend.push([d.date, '🎟️', i.title, i.booking]);
+  }));
+  t.restaurants.filter((r) => r.date && r.status === 'a reservar').forEach((r) => pend.push([r.date, '🍝', r.name, r.meal]));
+  t.trains.filter((x) => x.status === 'sin comprar').forEach((x) => pend.push([x.date, '🚆', x.label, x.trainNo || 'tren']));
+  pend.sort((a, b) => a[0].localeCompare(b[0]));
+  const b = t.budget;
   return `<h1 class="section">Planes</h1><p class="lead">Qué hacemos cada día. Lo marcado en amarillo necesita entrada o reserva.</p>
+    <div class="group">Falta reservar o comprar (${pend.length})</div>
+    <div class="card minis">${pend.map(([d, ic, ti, sub]) => `<div class="mini"><span>${ic}</span><span><b>${esc(ti)}</b><small>${dow(d)} ${dayNum(d)} · ${esc(sub)}</small></span></div>`).join('')}</div>
     <div class="group">Evento</div>${t.events.map(eventCard).join('')}
     ${t.days.map((d) => {
       const acts = d.items.filter((i) => i.type === 'activity');
       return acts.length ? `<div class="group">${dow(d.date)} ${dayNum(d.date)} · ${esc(d.city)}</div>${acts.map(activityCard).join('')}` : '';
-    }).join('')}`;
+    }).join('')}
+    ${b ? `<div class="group">Presupuesto (USD, 2 personas)</div><div class="card"><table class="budget">${b.rows.map(([c, v, n]) => `<tr${c === 'TOTAL' ? ' class="tot"' : ''}><td>${esc(c)}${n ? `<small>${esc(n)}</small>` : ''}</td><td>${esc(v)}</td></tr>`).join('')}</table><div class="note">Objetivo: ${esc(b.target)} · ${esc(b.rate)}</div></div>` : ''}`;
 }
 
 const TABS = [
@@ -254,8 +276,8 @@ function render() {
 /* ---------- edición ---------- */
 const FORMS = {
   flights: [['flightNo', 'Nº de vuelo'], ['seats', 'Asientos'], ['fromTerminal', 'Terminal de salida'], ['toTerminal', 'Terminal de llegada'], ['depart', 'Sale (hora local)', 'time'], ['arrive', 'Llega (hora local)', 'time'], ['ref', 'Reserva'], ['notes', 'Notas', 'area']],
-  trains: [['depart', 'Sale', 'time'], ['arrive', 'Llega', 'time'], ['company', 'Compañía (Trenitalia / Italo)'], ['trainNo', 'Nº de tren'], ['ref', 'Código de reserva'], ['coach', 'Coche'], ['seats', 'Asientos'], ['from.name', 'Estación de salida'], ['from.address', 'Dirección de la estación'], ['notes', 'Notas', 'area']],
-  hotels: [['ref', 'Nº de reserva'], ['checkInTime', 'Check-in'], ['checkOutTime', 'Check-out'], ['address', 'Dirección'], ['phone', 'Teléfono'], ['room', 'Habitación'], ['notes', 'Notas', 'area']],
+  trains: [['status', 'Estado (sin comprar / comprado)'], ['price', 'Precio'], ['depart', 'Sale', 'time'], ['arrive', 'Llega', 'time'], ['company', 'Compañía (Trenitalia / Italo)'], ['trainNo', 'Nº de tren'], ['ref', 'Código de reserva'], ['coach', 'Coche'], ['seats', 'Asientos'], ['from.name', 'Estación de salida'], ['from.address', 'Dirección de la estación'], ['notes', 'Notas', 'area']],
+  hotels: [['ref', 'Nº de reserva'], ['cancel', 'Cancelación'], ['checkInTime', 'Check-in'], ['checkOutTime', 'Check-out'], ['address', 'Dirección'], ['phone', 'Teléfono'], ['room', 'Habitación'], ['notes', 'Notas', 'area']],
   restaurants: [['status', 'Estado (a reservar / reservado / sin reserva)'], ['date', 'Fecha', 'date'], ['time', 'Hora', 'time'], ['meal', 'Comida'], ['resRef', 'Código de reserva'], ['booking', 'Notas de reserva', 'area']],
   places: [['name', 'Nombre'], ['address', 'Dirección'], ['day', 'Día sugerido', 'date'], ['why', 'Por qué ir', 'area'], ['tip', 'Dato', 'area']],
   events: [['status', 'Estado (entradas sin comprar / entradas compradas)'], ['time', 'Hora', 'time'], ['tickets', 'Entradas (dónde están / código)'], ['sector', 'Sector'], ['seats', 'Asientos'], ['price', 'Precio'], ['notes', 'Notas', 'area']],

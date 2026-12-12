@@ -160,3 +160,11 @@ nav.tabs button.on .i { filter: none; opacity: 1; }
 .mini > span:first-child { font-size: 20px; }
 .mini small { display: block; color: var(--muted); font-size: 13px; }
 nav.tabs button { font-size: 10.5px; }
+
+.badge.grey { background: var(--line); color: var(--muted); }
+table.budget { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.budget td { padding: 8px 0; border-top: 1px solid var(--line); vertical-align: top; }
+table.budget tr:first-child td { border-top: 0; }
+table.budget td:last-child { text-align: right; font-weight: 700; white-space: nowrap; padding-left: 12px; }
+table.budget small { display: block; color: var(--muted); font-size: 12px; }
+table.budget tr.tot td { font-size: 16px; font-weight: 700; }
