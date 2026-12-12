@@ -1,0 +1,305 @@
+import { deriveKey, exportKey, importKey, decryptWithKey, encryptWithKey } from './crypto.js';
+import { loadBlob, hasFirebase, currentUser, signIn, signOut, saveBlob } from './store.js';
+
+const KEY = 'italia27.key';
+const $app = document.getElementById('app');
+const TZ = 'Europe/Rome';
+
+const S = { trip: null, blob: null, key: null, source: null, user: null, tab: 'hoy', day: null };
+
+/* ---------- utilidades ---------- */
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const D = (iso) => new Date(iso + 'T12:00:00Z');
+const fmt = (iso, opts) => D(iso).toLocaleDateString('es-AR', { timeZone: 'UTC', ...opts });
+const dow = (iso) => fmt(iso, { weekday: 'short' }).replace('.', '');
+const dayNum = (iso) => fmt(iso, { day: 'numeric' });
+const longDate = (iso) => fmt(iso, { weekday: 'long', day: 'numeric', month: 'long' });
+const todayRome = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const maps = (q) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+const tel = (p) => `tel:${String(p).replace(/[^+\d]/g, '')}`;
+const pend = (v, txt = 'a cargar') => (v ? esc(v) : `<span class="pending">${txt}</span>`);
+const byId = (list, id) => (S.trip[list] || []).find((x) => x.id === id);
+const find = (id) => ['flights', 'trains', 'hotels', 'restaurants', 'events'].map((l) => [l, byId(l, id)]).find(([, x]) => x) || [];
+
+function toast(msg) {
+  const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
+  document.body.appendChild(t); setTimeout(() => t.remove(), 1800);
+}
+function code(v) { return v ? `<span class="code" data-copy="${esc(v)}">${esc(v)}</span>` : '<span class="pending">a cargar</span>'; }
+function field(label, value, wide) { return `<div class="field${wide ? ' wide' : ''}"><div class="l">${label}</div><div class="v">${value}</div></div>`; }
+function mapBtn(name, addr) { return addr || name ? `<a class="btn" href="${maps([name, addr].filter(Boolean).join(', '))}" target="_blank" rel="noopener">📍 Mapa</a>` : ''; }
+function telBtn(p) { return p ? `<a class="btn" href="${tel(p)}">📞 Llamar</a>` : ''; }
+function editBtn(id) { return S.user ? `<button class="btn edit" data-edit="${esc(id)}">Editar</button>` : ''; }
+
+/* ---------- tarjetas ---------- */
+function flightCard(f, mode) {
+  const arr = mode === 'arrival';
+  return `<div class="card">
+    <div class="kicker">✈️ ${arr ? 'Llegada' : 'Vuelo de ' + esc(f.label.toLowerCase())} · ${esc(f.airline)}</div>
+    <h3>${esc(f.from.code)} → ${esc(f.to.code)}</h3>
+    <div class="meta">${f.flightNo ? esc(f.flightNo) + ' · ' : ''}Reserva ${code(f.ref)}</div>
+    <div class="times">
+      <div><div class="hh">${pend(f.depart, '--:--')}</div><div class="pl">${esc(f.from.code)} · ${fmt(f.date, { day: 'numeric', month: 'short' })}</div></div>
+      <div class="arrow">→</div>
+      <div class="end"><div class="hh">${pend(f.arrive, '--:--')}</div><div class="pl">${esc(f.to.code)}${f.arriveDate ? ' · ' + fmt(f.arriveDate, { day: 'numeric', month: 'short' }) : ''}</div></div>
+    </div>
+    <div class="grid2">${field('Sale de', esc(f.from.name), true)}</div>
+    ${f.notes ? `<div class="note">${esc(f.notes)}</div>` : ''}
+    <div class="actions">${mapBtn(f.from.name, f.from.address)}${editBtn(f.id)}</div>
+  </div>`;
+}
+
+function trainCard(t) {
+  return `<div class="card">
+    <div class="kicker">🚆 Tren${t.company ? ' · ' + esc(t.company) : ''}${t.trainNo ? ' ' + esc(t.trainNo) : ''}</div>
+    <h3>${esc(t.label)}</h3>
+    <div class="times">
+      <div><div class="hh">${pend(t.depart, '--:--')}</div><div class="pl">Salida</div></div>
+      <div class="arrow">→</div>
+      <div class="end"><div class="hh">${pend(t.arrive, '--:--')}</div><div class="pl">Llegada</div></div>
+    </div>
+    <div class="grid2">
+      ${field('Me lo tomo en', `${esc(t.from.name)}<div class="meta">${esc(t.from.address || '')}</div>`, true)}
+      ${field('Bajo en', esc(t.to.name), true)}
+      ${field('Reserva', code(t.ref))}
+      ${field('Coche / asientos', t.coach || t.seats ? esc([t.coach && 'Coche ' + t.coach, t.seats].filter(Boolean).join(' · ')) : '<span class="pending">a cargar</span>')}
+    </div>
+    ${t.notes ? `<div class="note">${esc(t.notes)}</div>` : ''}
+    <div class="actions">${mapBtn(t.from.name, t.from.address)}${editBtn(t.id)}</div>
+  </div>`;
+}
+
+function hotelCard(h, mode) {
+  const k = mode === 'checkin' ? 'Check-in' : mode === 'checkout' ? 'Check-out' : `${esc(h.city)} · ${h.nights} noches`;
+  const addr = h.address || h.addressHint;
+  const short = mode === 'checkout';
+  return `<div class="card">
+    <div class="kicker">🏨 ${k}</div>
+    <h3>${esc(h.name)}</h3>
+    <div class="meta">${fmt(h.checkIn, { day: 'numeric', month: 'short' })} → ${fmt(h.checkOut, { day: 'numeric', month: 'short' })}${h.room ? ' · ' + esc(h.room) : ''}</div>
+    <div class="grid2">
+      ${short ? field('Check-out', esc(h.checkOutTime)) : field('Check-in', esc(h.checkInTime)) + field('Check-out', esc(h.checkOutTime))}
+      ${short ? '' : field('Reserva', h.ref ? code(h.ref) : `<span class="pending">${h.via === 'Booking' ? 'ver app de Booking' : 'a cargar'}</span>`)}
+      ${short ? '' : field('Precio', esc(h.price) + (h.payment ? `<div class="meta">${esc(h.payment)}</div>` : ''))}
+      ${short ? '' : field('Dirección', h.address ? esc(h.address) : `<span class="pending">${esc(h.addressHint || 'a cargar')}</span>`, true)}
+    </div>
+    ${!short && h.notes ? `<div class="note">${esc(h.notes)}</div>` : ''}
+    <div class="actions">${mapBtn(h.name + ' ' + h.city, h.address)}${telBtn(h.phone)}${editBtn(h.id)}</div>
+  </div>`;
+}
+
+function mealCard(r) {
+  const ok = r.status === 'reservado';
+  return `<div class="card">
+    <div class="kicker">🍝 ${esc(r.meal)} · ${esc(r.city)} <span class="badge ${ok ? 'ok' : ''}">${esc(r.status)}</span></div>
+    <h3>${esc(r.name)}</h3>
+    <div class="meta">${esc(r.address)}</div>
+    <p>${esc(r.why)}</p>
+    <div class="grid2">
+      ${field('Qué pedir', esc(r.order), true)}
+      ${r.time ? field('Hora', esc(r.time)) : ''}
+      ${r.resRef ? field('Reserva', code(r.resRef)) : ''}
+    </div>
+    <div class="note">${esc(r.booking)}</div>
+    <div class="actions">${mapBtn(r.name, r.address)}${telBtn(r.phone)}${r.email ? `<a class="btn" href="mailto:${esc(r.email)}">✉️ Mail</a>` : ''}${editBtn(r.id)}</div>
+  </div>`;
+}
+
+function eventCard(e) {
+  const ok = e.status === 'entradas compradas';
+  return `<div class="card">
+    <div class="kicker">🏉 ${esc(e.time)} · ${esc(e.place)} <span class="badge ${ok ? 'ok' : 'red'}">${esc(e.status)}</span></div>
+    <h3>${esc(e.title)}</h3>
+    <div class="grid2">
+      ${field('Entradas', e.tickets ? esc(e.tickets) : '<span class="pending">a cargar</span>')}
+      ${field('Sector / asientos', e.sector || e.seats ? esc([e.sector, e.seats].filter(Boolean).join(' · ')) : '<span class="pending">a cargar</span>')}
+      ${field('Dirección', esc(e.address), true)}
+    </div>
+    ${e.notes ? `<div class="note">${esc(e.notes)}</div>` : ''}
+    <div class="actions">${mapBtn(e.place + ' Roma', e.address)}${editBtn(e.id)}</div>
+  </div>`;
+}
+
+function activityCard(a) {
+  return `<div class="card">
+    <div class="kicker">📌 Plan ${a.booking ? `<span class="badge">${esc(a.booking)}</span>` : ''}</div>
+    <h3>${esc(a.title)}</h3>
+    ${a.detail ? `<div class="meta">${esc(a.detail)}</div>` : ''}
+  </div>`;
+}
+
+function itemHTML(it) {
+  const icons = { flight: '✈️', arrival: '🛬', train: '🚆', checkin: '🔑', checkout: '🧳', meal: '🍝', event: '🏉', activity: '📌' };
+  let body = '';
+  if (it.type === 'flight' || it.type === 'arrival') body = flightCard(byId('flights', it.ref), it.type);
+  else if (it.type === 'train') body = trainCard(byId('trains', it.ref));
+  else if (it.type === 'checkin' || it.type === 'checkout') body = hotelCard(byId('hotels', it.ref), it.type);
+  else if (it.type === 'meal') body = mealCard(byId('restaurants', it.ref));
+  else if (it.type === 'event') body = eventCard(byId('events', it.ref));
+  else body = activityCard(it);
+  return `<div class="tl t-${it.type}"><div style="position:relative"><span class="node">${icons[it.type] || '•'}</span>${body}</div></div>`;
+}
+
+/* ---------- vistas ---------- */
+function viewHoy() {
+  const t = S.trip, today = todayRome();
+  const before = today < t.start, after = today > t.end;
+  if (!S.day) S.day = t.days.find((d) => d.date === today) ? today : t.days[0].date;
+  const idx = t.days.findIndex((d) => d.date === S.day);
+  const d = t.days[idx];
+  const daysLeft = Math.round((D(t.start) - D(today)) / 864e5);
+  const cities = [...new Set(t.hotels.map((h) => h.city))];
+  const hero = before
+    ? `<div class="hero"><div class="k">Faltan</div><div class="big">${daysLeft} días</div><div class="sub">${longDate(t.start)} – ${fmt(t.end, { day: 'numeric', month: 'long' })}</div><div class="route">${cities.map((c) => `<span>${esc(c)}</span>`).join('')}</div></div>`
+    : after ? '' : `<div class="hero"><div class="k">Día ${idx + 1} de ${t.days.length}</div><div class="big">${esc(d.city)}</div><div class="sub">${longDate(d.date)}</div></div>`;
+  const sleep = t.hotels.find((h) => h.checkIn <= d.date && d.date < h.checkOut);
+  return `${hero}
+    <div class="chips" id="chips">${t.days.map((x, i) => `<button class="chip${x.date === S.day ? ' on' : ''}${x.date === today ? ' today' : ''}" data-day="${x.date}"><div class="d">${dow(x.date)}</div><div class="n">${dayNum(x.date)}</div><div class="c">${esc(x.city)}</div></button>`).join('')}</div>
+    <div class="dayhead"><h2>Día ${idx + 1} · ${esc(d.title)}</h2></div>
+    <div class="meta" style="margin:-8px 0 14px">${longDate(d.date)}${sleep ? ` · Dormimos en <b>${esc(sleep.name)}</b>` : ''}</div>
+    ${d.items.map(itemHTML).join('')}`;
+}
+
+function viewTraslados() {
+  const t = S.trip;
+  const all = [
+    ...t.flights.map((f) => ({ date: f.date, html: flightCard(f) })),
+    ...t.trains.map((x) => ({ date: x.date, html: trainCard(x) })),
+  ].sort((a, b) => a.date.localeCompare(b.date));
+  let last = '';
+  return `<h1 class="section">Traslados</h1><p class="lead">Vuelos y trenes, con la estación de donde sale cada uno.</p>
+    ${all.map((x) => { const g = x.date !== last ? `<div class="group">${longDate(x.date)}</div>` : ''; last = x.date; return g + x.html; }).join('')}`;
+}
+
+function viewHoteles() {
+  const t = S.trip;
+  const total = t.hotels.reduce((s, h) => s + h.nights, 0);
+  return `<h1 class="section">Hoteles</h1><p class="lead">${t.hotels.length} hoteles · ${total} noches. Tocá un código para copiarlo.</p>
+    ${t.hotels.map((h) => hotelCard(h)).join('')}`;
+}
+
+function viewComidas() {
+  const t = S.trip;
+  const byCity = {};
+  t.restaurants.slice().sort((a, b) => a.date.localeCompare(b.date)).forEach((r) => (byCity[r.city] ||= []).push(r));
+  return `<h1 class="section">Comidas</h1><p class="lead">Dónde comemos en cada ciudad.</p>
+    ${Object.entries(byCity).map(([c, rs]) => `<div class="group">${esc(c)}</div>` + rs.map((r) => `<div class="meta" style="margin:0 0 6px">${longDate(r.date)}</div>${mealCard(r)}`).join('')).join('')}`;
+}
+
+function viewPlanes() {
+  const t = S.trip;
+  return `<h1 class="section">Planes</h1><p class="lead">Qué hacemos cada día. Lo marcado en amarillo necesita entrada o reserva.</p>
+    <div class="group">Evento</div>${t.events.map(eventCard).join('')}
+    ${t.days.map((d) => {
+      const acts = d.items.filter((i) => i.type === 'activity');
+      return acts.length ? `<div class="group">${dow(d.date)} ${dayNum(d.date)} · ${esc(d.city)}</div>${acts.map(activityCard).join('')}` : '';
+    }).join('')}`;
+}
+
+const TABS = [
+  ['hoy', '📅', 'Hoy', viewHoy],
+  ['traslados', '🚆', 'Traslados', viewTraslados],
+  ['hoteles', '🏨', 'Hoteles', viewHoteles],
+  ['comidas', '🍝', 'Comidas', viewComidas],
+  ['planes', '📌', 'Planes', viewPlanes],
+];
+
+function render() {
+  const tab = TABS.find((x) => x[0] === S.tab);
+  const authBtn = hasFirebase() ? (S.user ? `<button class="iconbtn" id="out">Salir</button>` : `<button class="iconbtn" id="in">Editar</button>`) : '';
+  $app.innerHTML = `
+    <header class="top"><div class="wrap">
+      <div class="brand"><span class="flag"><i></i><i></i><i></i></span>${esc(S.trip.title)}<small>${esc(S.trip.travelers)} · 25 feb – 9 mar</small></div>
+      ${authBtn}
+    </div></header>
+    <main class="wrap">${tab[3]()}
+      <div class="foot">Actualizado ${esc((S.blob.updatedAt || S.trip.updated || '').slice(0, 10))}${S.source === 'cache' ? ' · sin conexión, copia guardada' : ''}${S.user ? ' · editando como ' + esc(S.user.displayName || S.user.email || '') : ''}<br><a href="#" id="lock">Bloquear en este celular</a></div>
+    </main>
+    <nav class="tabs"><div class="wrap">${TABS.map(([id, i, l]) => `<button data-tab="${id}" class="${id === S.tab ? 'on' : ''}"><span class="i">${i}</span>${l}</button>`).join('')}</div></nav>`;
+  const on = document.querySelector('.chip.on');
+  if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' });
+}
+
+/* ---------- edición ---------- */
+const FORMS = {
+  flights: [['flightNo', 'Nº de vuelo'], ['depart', 'Sale (hora local)', 'time'], ['arrive', 'Llega (hora local)', 'time'], ['ref', 'Reserva'], ['notes', 'Notas', 'area']],
+  trains: [['depart', 'Sale', 'time'], ['arrive', 'Llega', 'time'], ['company', 'Compañía (Trenitalia / Italo)'], ['trainNo', 'Nº de tren'], ['ref', 'Código de reserva'], ['coach', 'Coche'], ['seats', 'Asientos'], ['from.name', 'Estación de salida'], ['from.address', 'Dirección de la estación'], ['notes', 'Notas', 'area']],
+  hotels: [['ref', 'Nº de reserva'], ['checkInTime', 'Check-in'], ['checkOutTime', 'Check-out'], ['address', 'Dirección'], ['phone', 'Teléfono'], ['room', 'Habitación'], ['notes', 'Notas', 'area']],
+  restaurants: [['status', 'Estado (a reservar / reservado / sin reserva)'], ['date', 'Fecha', 'date'], ['time', 'Hora', 'time'], ['meal', 'Comida'], ['resRef', 'Código de reserva'], ['booking', 'Notas de reserva', 'area']],
+  events: [['status', 'Estado (entradas sin comprar / entradas compradas)'], ['time', 'Hora', 'time'], ['tickets', 'Entradas (dónde están / código)'], ['sector', 'Sector'], ['seats', 'Asientos'], ['notes', 'Notas', 'area']],
+};
+const getP = (o, p) => p.split('.').reduce((a, k) => a?.[k], o);
+const setP = (o, p, v) => { const ks = p.split('.'); const last = ks.pop(); ks.reduce((a, k) => (a[k] ||= {}), o)[last] = v; };
+
+function openEdit(id) {
+  const [list, obj] = find(id);
+  if (!obj) return;
+  const title = obj.name || obj.label || obj.title;
+  const bd = document.createElement('div'); bd.className = 'backdrop';
+  bd.innerHTML = `<form class="sheet"><h3>${esc(title)}</h3>
+    ${FORMS[list].map(([p, l, t]) => `<label>${esc(l)}</label>${t === 'area' ? `<textarea name="${p}" rows="3">${esc(getP(obj, p))}</textarea>` : `<input name="${p}" type="${t || 'text'}" value="${esc(getP(obj, p))}">`}`).join('')}
+    <div class="actions"><button type="button" class="btn" data-x>Cancelar</button><button class="btn primary">Guardar</button></div></form>`;
+  document.body.appendChild(bd);
+  bd.addEventListener('click', (e) => { if (e.target === bd || e.target.hasAttribute('data-x')) bd.remove(); });
+  bd.querySelector('form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    for (const [p, v] of fd.entries()) setP(obj, p, String(v).trim() || null);
+    try {
+      const blob = await encryptWithKey(S.key, S.blob.salt, S.trip);
+      S.blob = await saveBlob(blob, S.user?.email);
+      bd.remove(); toast('Guardado'); render();
+    } catch (err) { console.error(err); toast('No se pudo guardar: ' + (err.code || err.message)); }
+  });
+}
+
+/* ---------- eventos ---------- */
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-tab],[data-day],[data-copy],[data-edit],#in,#out,#lock');
+  if (!el) return;
+  if (el.dataset.tab) { S.tab = el.dataset.tab; render(); scrollTo(0, 0); }
+  else if (el.dataset.day) { S.day = el.dataset.day; render(); }
+  else if (el.dataset.copy) { e.preventDefault(); navigator.clipboard?.writeText(el.dataset.copy); el.classList.add('copied'); toast('Copiado'); }
+  else if (el.dataset.edit) openEdit(el.dataset.edit);
+  else if (el.id === 'in') { try { S.user = await signIn(); render(); if (S.user) toast('Listo: ya podés editar'); } catch (err) { toast('No se pudo entrar: ' + (err.code || err.message)); } }
+  else if (el.id === 'out') { await signOut(); S.user = null; render(); }
+  else if (el.id === 'lock') { e.preventDefault(); localStorage.removeItem(KEY); location.reload(); }
+});
+
+/* ---------- arranque ---------- */
+function lockScreen(msg = '') {
+  $app.innerHTML = `<div class="lock"><form class="box">
+    <div style="font-size:44px">🇮🇹</div><h1>Italia 2027</h1><p>Escribí la clave del viaje. Queda guardada en este celular.</p>
+    <input name="p" type="password" autocomplete="current-password" placeholder="Clave" autofocus>
+    <button class="btn primary">Entrar</button><div class="err">${esc(msg)}</div></form></div>`;
+  $app.querySelector('form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button'); btn.textContent = 'Abriendo…'; btn.disabled = true;
+    try {
+      const key = await deriveKey(e.target.p.value, S.blob.salt);
+      S.trip = await decryptWithKey(key, S.blob);
+      S.key = key; localStorage.setItem(KEY, await exportKey(key));
+      start();
+    } catch { lockScreen('Clave incorrecta.'); }
+  });
+}
+
+async function start() {
+  S.user = await currentUser().catch(() => null);
+  render();
+}
+
+(async function boot() {
+  try {
+    const { blob, source } = await loadBlob();
+    S.blob = blob; S.source = source;
+  } catch (e) { $app.innerHTML = `<div class="lock"><div class="box"><h1>Sin datos</h1><p>${esc(e.message)}</p></div></div>`; return; }
+  const saved = localStorage.getItem(KEY);
+  if (saved) {
+    try { S.key = await importKey(saved); S.trip = await decryptWithKey(S.key, S.blob); return start(); }
+    catch { localStorage.removeItem(KEY); }
+  }
+  lockScreen();
+})();
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});

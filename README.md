@@ -1,2 +1,23 @@
-# italia-2027
-Viaje a Italia — Fede y Félix, feb–mar 2027
+# Italia 2027
+
+App web del viaje de Fede y Félix a Italia (25 feb – 9 mar 2027), pensada para el celular: día por día, traslados, hoteles, comidas y planes.
+
+**Los datos van cifrados.** `data.enc.json` (y el documento de Firestore) tienen todo el contenido cifrado con AES-GCM; la clave del viaje no está en este repo. Sin la clave, la página solo muestra la pantalla para escribirla.
+
+## Cómo se edita
+
+- **Desde el celular** (cuando Firebase esté conectado): botón *Editar* arriba a la derecha → entrar con Google → cada vuelo, tren, hotel, restaurante y el rugby tiene su botón *Editar*. Se guarda cifrado en Firestore.
+- **A mano**: `TRIP_PASS='…' node scripts/decrypt.mjs` → editar `private/trip.json` (no se sube) → `TRIP_PASS='…' node scripts/encrypt.mjs` → commit de `data.enc.json`.
+
+## Conectar Firebase
+
+1. Crear un proyecto en la consola de Firebase, agregar una **app web** y copiar su `firebaseConfig` en `firebase-config.js`.
+2. **Firestore Database** → crear base (modo producción) → pestaña *Reglas* → pegar `firestore.rules` → Publicar.
+3. **Authentication** → *Sign-in method* → habilitar **Google**. En *Settings → Authorized domains* agregar `fbiquard.github.io`.
+4. Abrir la app, tocar *Editar* y entrar con Google. Copiar tu UID (Authentication → Users).
+5. En Firestore crear el documento `config/editors` con un campo `uids` (array) que tenga tu UID (y el de Félix si va a editar).
+6. El primer *Guardar* desde la app crea `trips/italia-2027` a partir de la copia de `data.enc.json`.
+
+## Archivos
+
+`index.html`, `app.js` (vistas), `store.js` (Firestore o copia estática), `crypto.js`, `sw.js` (uso sin señal), `firestore.rules`.

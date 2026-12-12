@@ -1,0 +1,16 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // El viaje se guarda cifrado: leerlo sin la clave no sirve de nada.
+    match /trips/{tripId} {
+      allow read: if true;
+      // Solo editan los usuarios cuyo UID esté en config/editors (campo "uids", lista).
+      allow write: if request.auth != null
+        && request.auth.uid in get(/databases/$(database)/documents/config/editors).data.uids;
+    }
+    // La lista de editores no se lee ni se escribe desde la app: se carga en la consola.
+    match /config/{doc} {
+      allow read, write: if false;
+    }
+  }
+}
