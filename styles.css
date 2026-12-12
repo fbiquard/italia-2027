@@ -181,3 +181,9 @@ table.budget tr.tot td { font-size: 16px; font-weight: 700; }
 button.mini { width: 100%; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; font: inherit; cursor: pointer; }
 button.mini:first-child { border-top: 0; }
 .mini .go { color: var(--muted); font-size: 20px; }
+
+/* Filtros de Planes */
+.filters { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 62px); z-index: 4; background: var(--bg); margin: 0 -16px; padding: 8px 16px 6px; border-bottom: 1px solid var(--line); }
+.filters .seg { margin-bottom: 6px; }
+.filters .seg button { padding: 6px 12px; font-size: 13px; }
+.filters .meta { font-size: 13px; }

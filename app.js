@@ -172,7 +172,7 @@ function eventCard(e) {
 
 function activityCard(a, home, where) {
   return `<div class="card${home && !effDay(a, home) ? ' off' : ''}">
-    <div class="kicker">${a.kind === 'local' ? '🎶 Fuera de lo turístico' : '📌 ' + (a.optional ? 'Opcional' : 'Plan')}${a.when ? ' · ' + esc(a.when) : ''} ${a.status ? statusBadge(a.status) : ''} ${a.booking && !a.status ? `<span class="badge${a.done ? ' ok' : ''}">${esc(a.done || a.booking)}</span>` : ''}</div>
+    <div class="kicker">${(S.trip.planCats?.[a.cat] || ['📌'])[0]} ${a.kind === 'local' ? 'Fuera de lo turístico' : (a.optional ? 'Opcional' : (S.trip.planCats?.[a.cat] || ['', 'Plan'])[1])}${a.when ? ' · ' + esc(a.when) : ''} ${a.status ? statusBadge(a.status) : ''} ${a.booking && !a.status ? `<span class="badge${a.done ? ' ok' : ''}">${esc(a.done || a.booking)}</span>` : ''}</div>
     <h3>${esc(a.title)}</h3>
     ${a.detail ? `<div class="meta">${esc(a.detail)}</div>` : ''}
     ${a.links && a.links.length ? `<div class="actions">${linkBtns(a)}</div>` : ''}
@@ -270,25 +270,41 @@ function viewLocales() {
 }
 
 function viewPlanes() {
-  const t = S.trip;
+  const t = S.trip, cats = t.planCats || {};
+  const cityOf = (date) => (t.days.find((d) => d.date === date) || {}).city;
+  const pc = S.pCity || '', pk = S.pCat || '';
+  const okCity = (date) => !pc || cityOf(date) === pc;
+  const okAct = (a, home) => okCity(home) && (!pk || a.cat === pk);
   const pend = [];
   allActs().forEach(({ a, home }) => {
     const eff = effDay(a, home);
-    if (eff && a.booking && !a.done && !/opcional/i.test(a.booking)) pend.push([eff, '🎟️', a.title, a.booking]);
+    if (eff && a.booking && !a.done && !/opcional/i.test(a.booking) && okAct(a, home)) pend.push([eff, '🎟️', a.title, a.booking]);
   });
-  t.restaurants.filter((r) => r.date && r.status === 'a reservar').forEach((r) => pend.push([r.date, '🍝', r.name, r.meal]));
-  t.trains.filter((x) => x.status === 'sin comprar').forEach((x) => pend.push([x.date, '🚆', x.label, x.trainNo || 'tren']));
+  if (!pk) {
+    t.restaurants.filter((r) => r.date && r.status === 'a reservar' && okCity(r.date)).forEach((r) => pend.push([r.date, '🍝', r.name, r.meal]));
+    t.trains.filter((x) => x.status === 'sin comprar' && okCity(x.date)).forEach((x) => pend.push([x.date, '🚆', x.label, x.trainNo || 'tren']));
+  }
   pend.sort((a, b) => a[0].localeCompare(b[0]));
+  const cities = [...new Set(t.days.filter((d) => t.hotels.some((h) => h.city === d.city)).map((d) => d.city))];
+  const nActs = allActs().filter(({ a, home }) => okAct(a, home)).length;
+  const events = t.events.filter((e) => okCity(e.date) && (!pk || e.cat === pk));
+  const filtered = pc || pk;
   const b = t.budget;
   return `<h1 class="section">Planes</h1><p class="lead">Todos los planes, con sus links para reservar o comprar. Tocá <b>Agregar a Hoy</b> para sumarlo al cronograma del día, o elegí otro día.</p>
-    <div class="group">Falta reservar o comprar (${pend.length})</div>
-    <div class="card minis">${pend.map(([d, ic, ti, sub]) => `<button class="mini" data-goto="${d}"><span>${ic}</span><span><b>${esc(ti)}</b><small>${dow(d)} ${dayNum(d)} · ${esc(sub)}</small></span><span class="go">›</span></button>`).join('')}</div>
-    <div class="group">Evento</div>${t.events.map(eventCard).join('')}
+    <div class="filters">
+      <div class="seg">${[['', 'Todas'], ...cities.map((c) => [c, c])].map(([v, l]) => `<button data-pcity="${esc(v)}" class="${v === pc ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>
+      <div class="seg">${[['', 'Todo'], ...Object.entries(cats).map(([k, [ic, l]]) => [k, ic + ' ' + l])].map(([v, l]) => `<button data-pcat="${esc(v)}" class="${v === pk ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>
+      <div class="meta">${nActs + events.length} ${nActs + events.length === 1 ? "plan" : "planes"}${filtered ? ` · <a href="#" data-pclear>Sacar filtros</a>` : ''}</div>
+    </div>
+    ${pend.length ? `<div class="group">Falta reservar o comprar (${pend.length})</div>
+    <div class="card minis">${pend.map(([d, ic, ti, sub]) => `<button class="mini" data-goto="${d}"><span>${ic}</span><span><b>${esc(ti)}</b><small>${dow(d)} ${dayNum(d)} · ${esc(sub)}</small></span><span class="go">›</span></button>`).join('')}</div>` : ''}
+    ${events.length ? `<div class="group">Evento</div>${events.map(eventCard).join('')}` : ''}
     ${t.days.map((d) => {
-      const acts = d.items.filter((i) => i.type === 'activity');
+      const acts = d.items.filter((i) => i.type === 'activity' && okAct(i, d.date));
       return acts.length ? `<div class="group">${dow(d.date)} ${dayNum(d.date)} · ${esc(d.city)}</div>${acts.map((a) => activityCard(a, d.date, 'planes')).join('')}` : '';
     }).join('')}
-    ${b ? `<div class="group">Presupuesto (USD, 2 personas)</div><div class="card"><table class="budget">${b.rows.map(([c, v, n]) => `<tr${c === 'TOTAL' ? ' class="tot"' : ''}><td>${esc(c)}${n ? `<small>${esc(n)}</small>` : ''}</td><td>${esc(v)}</td></tr>`).join('')}</table><div class="note">Objetivo: ${esc(b.target)} · ${esc(b.rate)}</div></div>` : ''}`;
+    ${!nActs && !events.length ? '<p class="empty">No hay planes con esos filtros.</p>' : ''}
+    ${b && !filtered ? `<div class="group">Presupuesto (USD, 2 personas)</div><div class="card"><table class="budget">${b.rows.map(([c, v, n]) => `<tr${c === 'TOTAL' ? ' class="tot"' : ''}><td>${esc(c)}${n ? `<small>${esc(n)}</small>` : ''}</td><td>${esc(v)}</td></tr>`).join('')}</table><div class="note">Objetivo: ${esc(b.target)} · ${esc(b.rate)}</div></div>` : ''}`;
 }
 
 const TABS = [
@@ -312,6 +328,7 @@ function render() {
       <div class="foot">Actualizado ${esc((S.blob.updatedAt || S.trip.updated || '').slice(0, 10))}${S.source === 'cache' ? ' · sin conexión, copia guardada' : ''}${S.user ? ' · editando como ' + esc(S.user.displayName || S.user.email || '') : ''}<br><a href="#" id="lock">Bloquear en este celular</a></div>
     </main>
     <nav class="tabs"><div class="wrap">${TABS.map(([id, i, l]) => `<button data-tab="${id}" class="${id === S.tab ? 'on' : ''}"><span class="i">${i}</span>${l}</button>`).join('')}</div></nav>`;
+  document.querySelectorAll('.filters .seg button.on').forEach((b) => { b.parentElement.scrollLeft = b.offsetLeft - b.parentElement.offsetLeft - 16; });
   const on = document.querySelector('.chip.on');
   if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
@@ -372,9 +389,12 @@ async function openFile(btn) {
 
 /* ---------- eventos ---------- */
 document.addEventListener('click', async (e) => {
-  const el = e.target.closest('[data-goto],[data-sched],[data-unsched],[data-file],[data-tab],[data-day],[data-city],[data-copy],[data-edit],#in,#out,#lock');
+  const el = e.target.closest('[data-pcity],[data-pcat],[data-pclear],[data-goto],[data-sched],[data-unsched],[data-file],[data-tab],[data-day],[data-city],[data-copy],[data-edit],#in,#out,#lock');
   if (!el) return;
-  if (el.dataset.goto) { S.day = el.dataset.goto; S.tab = 'hoy'; render(); scrollTo(0, 0); }
+  if (el.dataset.pcity !== undefined) { S.pCity = el.dataset.pcity; render(); }
+  else if (el.dataset.pcat !== undefined) { S.pCat = el.dataset.pcat; render(); }
+  else if (el.hasAttribute('data-pclear')) { e.preventDefault(); S.pCity = S.pCat = ''; render(); }
+  else if (el.dataset.goto) { S.day = el.dataset.goto; S.tab = 'hoy'; render(); scrollTo(0, 0); }
   else if (el.dataset.sched) { await setSched(el.dataset.sched, el.dataset.to); S.day = el.dataset.to; toast(`Agregado al ${dow(el.dataset.to)} ${dayNum(el.dataset.to)} · está en Hoy`); render(); }
   else if (el.dataset.unsched) { await setSched(el.dataset.unsched, ''); toast('Quitado del cronograma'); render(); }
   else if (el.dataset.file) openFile(el);
