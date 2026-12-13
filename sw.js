@@ -1,6 +1,6 @@
 // Copia offline: la app y la última versión de los datos quedan guardadas para usar sin señal.
 // Siempre va primero a la red, saltando la caché HTTP de GitHub Pages (10 min), para ver lo último.
-const C = 'italia27-v12';
+const C = 'italia27-v13';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'crypto.js', 'store.js', 'firebase-config.js', 'chat-config.js', 'data.enc.json', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'files/rugby-entradas.enc', 'files/tren-flr-ven-felix.enc'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(C).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
