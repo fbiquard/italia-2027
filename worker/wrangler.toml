@@ -6,7 +6,18 @@ compatibility_flags = ["nodejs_compat"]
 [vars]
 # Única página que puede usar este proxy.
 ALLOWED_ORIGIN = "https://fbiquard.github.io"
+# Clave pública de los avisos (la misma que chat-config.js). La privada es el secreto VAPID_PRIVATE.
+VAPID_PUBLIC = "BDYov4OQcSzTvkhGkj8DcjE3FF74GEPEOadus96czZDnFg-HN-zd4p-4GpC5fI13wmJb9LOsCc6YLBzSFO_-s1c"
 
 # Secretos (NO van acá; se cargan con wrangler, ver worker/README.md):
 #   ANTHROPIC_API_KEY  – la key de la API de Claude
 #   APP_TOKEN          – sale de: TRIP_PASS='…' node scripts/chat-token.mjs
+#   VAPID_PRIVATE      – parte privada (d) de la clave de avisos
+
+# Avisos: un cron cada 5 minutos manda los que tocan; se guardan en KV.
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[kv_namespaces]]
+binding = "NOTIF"
+id = "PENDIENTE"

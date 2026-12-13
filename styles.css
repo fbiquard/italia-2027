@@ -236,3 +236,6 @@ button.mini:first-child { border-top: 0; }
 form.own { margin-bottom: 8px; }
 .sheetrow input[type=time] { width: 118px; flex: none; }
 .sheetrow input[name=title] { width: auto; }
+.nlist { margin: 4px 0 10px; padding-left: 18px; font-size: 14px; line-height: 1.5; }
+.nlist b { font-weight: 600; margin-right: 4px; }
+.sheet ol { padding-left: 20px; line-height: 1.6; }

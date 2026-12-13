@@ -1,5 +1,5 @@
-import { deriveKey, exportKey, importKey, decryptWithKey, encryptWithKey, decryptBytesWithKey, chatToken } from './crypto.js';
-import { CHAT_URL } from './chat-config.js';
+import { deriveKey, exportKey, importKey, decryptWithKey, encryptWithKey, decryptBytesWithKey, chatToken, b64 } from './crypto.js';
+import { CHAT_URL, VAPID_PUBLIC } from './chat-config.js';
 import { loadBlob, hasFirebase, currentUser, signIn, signOut, saveBlob } from './store.js';
 
 const KEY = 'italia27.key';
@@ -514,7 +514,7 @@ const TABS = [
 
 function render() {
   const tab = TABS.find((x) => x[0] === S.tab);
-  const authBtn = hasFirebase() ? (S.user ? `<button class="iconbtn" id="out">Salir</button>` : `<button class="iconbtn" id="in">Editar</button>`) : '';
+  const authBtn = `<button class="iconbtn" id="bell" aria-label="Avisos">🔔</button>` + (hasFirebase() ? (S.user ? `<button class="iconbtn" id="out">Salir</button>` : `<button class="iconbtn" id="in">Editar</button>`) : '');
   $app.innerHTML = `
     <header class="top"><div class="wrap">
       <div class="brand"><span class="flag"><i></i><i></i><i></i></span>${esc(S.trip.title)}<small>${esc(S.trip.travelers)} · 25 feb – 9 mar</small></div>
@@ -528,6 +528,7 @@ function render() {
   document.querySelectorAll('.filters .seg button.on').forEach((b) => { b.parentElement.scrollLeft = b.offsetLeft - b.parentElement.offsetLeft - 16; });
   const on = document.querySelector('.chip.on');
   if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' });
+  queuePushSync();
 }
 
 /* ---------- edición ---------- */
@@ -638,11 +639,141 @@ function openChat() {
   });
 }
 
+
+/* ---------- Avisos (notificaciones) ----------
+   El celular arma la lista de avisos (hora + texto) y se la manda al Worker, que los envía a la hora justa. */
+const PUSH = 'italia27.push', PUSHSIG = 'italia27.pushsig';
+const AR = 'America/Argentina/Buenos_Aires', IT = 'Europe/Rome';
+function tzOff(ms, tz) {
+  const p = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(ms));
+  const g = (k) => +p.find((x) => x.type === k).value;
+  return Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'), g('second')) - ms;
+}
+function atUTC(date, time, tz = IT) {
+  const [y, m, d] = date.split('-').map(Number), [h, mi] = time.split(':').map(Number);
+  const naive = Date.UTC(y, m - 1, d, h, mi);
+  return naive - tzOff(naive - tzOff(naive, tz), tz);
+}
+const localHour = (ms, tz) => new Date(ms + tzOff(ms, tz)).getUTCHours();
+const isFromEZE = (r) => r.it.type === 'flight' && byId('flights', r.it.ref)?.from?.code === 'EZE';
+
+function reminders() {
+  const out = [], now = Date.now(), days = S.trip.days;
+  const add = (at, title, body, tag) => { if (at > now) out.push({ at, title, body, tag }); };
+  const rowsOf = days.map((d) => dayRows(d).filter((r) => !r.hidden));
+  days.forEach((d, i) => {
+    const rows = rowsOf[i];
+    if (!rows.length) return;
+    const tz = rows.some(isFromEZE) ? AR : IT;
+    // Resumen del día: a las 8; si arrancan antes de las 9:30, la noche anterior a las 21
+    // (salvo que la noche anterior estén volando: ahí, 90 min antes de lo primero).
+    const lines = rows.map((r) => `${r.time ? (r.approx ? '~' : '') + r.time + ' ' : ''}${r.title}`);
+    const body = lines.slice(0, 6).join('\n') + (lines.length > 6 ? `\n+${lines.length - 6} más` : '');
+    const first = rows.find((r) => r.time && !r.approx && !['checkin', 'checkout', 'arrival'].includes(r.it.type))?.time;
+    if (first && first < '09:30' && i > 0) {
+      if (rowsOf[i - 1].some(isFromEZE)) add(atUTC(d.date, first, tz) - 90 * 60000, `☀️ Hoy · ${d.title}`, body, 'dia-' + d.date);
+      else add(atUTC(days[i - 1].date, '21:00', IT), `🌙 Mañana · ${d.title}`, body, 'dia-' + d.date);
+    } else add(atUTC(d.date, '08:00', tz), `☀️ Hoy · ${d.title}`, body, 'dia-' + d.date);
+    rows.forEach((r) => {
+      const t = r.it.type;
+      if (!r.time || r.approx) return;
+      if (t === 'train' || t === 'flight') {
+        const x = t === 'train' ? byId('trains', r.it.ref) : byId('flights', r.it.ref);
+        const rtz = isFromEZE(r) ? AR : IT, at = atUTC(d.date, r.time, rtz);
+        const txt = [`Sale ${r.time}${x.from?.name ? ' de ' + x.from.name : ''}`, r.sub].filter(Boolean).join('\n');
+        (t === 'flight' ? [180, 60] : [120, 30]).forEach((min, k) => {
+          const w = at - min * 60000;
+          if (k === 0 && localHour(w, rtz) < 6) return; // no despertar a nadie por el primer aviso
+          add(w, `${r.ic} En ${min >= 60 ? min / 60 + ' h' : min + ' min'}: ${r.title}`, txt, `${r.key}-${min}`);
+        });
+      } else if (['meal', 'event', 'activity', 'custom'].includes(t)) {
+        const min = t === 'event' ? 120 : 60;
+        add(atUTC(d.date, r.time, tz) - min * 60000, `${r.ic} En ${min / 60} h: ${r.title}`, [r.time, r.sub].filter(Boolean).join(' · '), `${r.key}-${min}`);
+      }
+    });
+  });
+  return out.sort((a, b) => a.at - b.at);
+}
+
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
+const isStandalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const pushOK = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const pushOn = () => pushOK() && localStorage.getItem(PUSH) === '1' && Notification.permission === 'granted';
+const b64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
+async function pushCall(body) {
+  const r = await fetch(CHAT_URL + '/push', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-app-token': await chatToken(await exportKey(S.key)) },
+    body: JSON.stringify(body),
+  });
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(out.error || `error ${r.status}`);
+  return out;
+}
+async function pushSub() { return (await navigator.serviceWorker.ready).pushManager.getSubscription(); }
+async function syncPush(force) {
+  if (!CHAT_URL || !pushOn()) return;
+  const sub = await pushSub(); if (!sub) return;
+  const rem = reminders();
+  const sig = b64(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([sub.endpoint, rem]))));
+  if (!force && localStorage.getItem(PUSHSIG) === sig) return;
+  await pushCall({ sub: sub.toJSON(), rem });
+  localStorage.setItem(PUSHSIG, sig);
+}
+let pushTimer;
+const queuePushSync = () => { clearTimeout(pushTimer); pushTimer = setTimeout(() => syncPush().catch(() => {}), 2000); };
+
+async function enablePush() {
+  if (Notification.permission !== 'granted' && (await Notification.requestPermission()) !== 'granted') throw new Error('No diste permiso. Se cambia en Ajustes → Notificaciones.');
+  const reg = await navigator.serviceWorker.ready;
+  const sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(VAPID_PUBLIC) }));
+  localStorage.setItem(PUSH, '1');
+  await syncPush(true);
+  await pushCall({ sub: sub.toJSON(), test: true });
+}
+async function disablePush() {
+  const sub = await pushSub().catch(() => null);
+  if (sub) { await pushCall({ sub: sub.toJSON(), off: true }).catch(() => {}); await sub.unsubscribe().catch(() => {}); }
+  localStorage.removeItem(PUSH); localStorage.removeItem(PUSHSIG);
+}
+
+const whenFmt = new Intl.DateTimeFormat('es-AR', { weekday: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+function openNotif() {
+  const bd = document.createElement('div'); bd.className = 'backdrop';
+  const draw = () => {
+    const on = pushOn(), next = reminders().slice(0, 5);
+    let main;
+    if (!CHAT_URL) main = '<p>Los avisos necesitan el proxy del chat conectado.</p>';
+    else if (isIOS() && !isStandalone()) main = `<p>En el iPhone, los avisos solo andan si la app está en la pantalla de inicio:</p>
+      <ol><li>Tocá <b>Compartir</b> (el cuadrado con la flecha).</li><li>Elegí <b>Agregar a inicio</b>.</li><li>Abrí la app desde el ícono nuevo (te pide la clave una vez) y tocá 🔔 de nuevo.</li></ol>`;
+    else if (!pushOK()) main = '<p>Este navegador no permite avisos.</p>';
+    else if (on) main = `<p>✅ Avisos activados en este celular.</p><div class="actions"><button class="btn" data-ntest>Mandar uno de prueba</button><button class="btn ghost" data-noff>Desactivar</button></div>`;
+    else main = `<p>Te avisa antes de cada tren (2 h y 30 min) y vuelo (3 h y 1 h), 1 h antes de las reservas con horario (2 h antes del rugby) y te manda el resumen del día a las 8 (la noche anterior si arrancan temprano).</p>
+      <div class="actions"><button class="btn primary" data-non>Activar avisos</button></div>`;
+    bd.innerHTML = `<div class="sheet"><div class="chathead"><h3>🔔 Avisos</h3><button class="btn ghost" data-x>Cerrar</button></div>${main}
+      ${next.length ? `<p class="meta">Próximos:</p><ul class="nlist">${next.map((r) => `<li><b>${esc(whenFmt.format(new Date(r.at)))}</b> ${esc(r.title)}</li>`).join('')}</ul>` : ''}
+      <p class="meta">Cada celular se activa por separado. Se actualizan solos cuando cambia el plan.</p></div>`;
+  };
+  draw(); document.body.appendChild(bd);
+  bd.addEventListener('click', async (e) => {
+    if (e.target === bd || e.target.closest('[data-x]')) { bd.remove(); return; }
+    const b = e.target.closest('[data-non],[data-noff],[data-ntest]'); if (!b) return;
+    b.disabled = true;
+    try {
+      if (b.hasAttribute('data-non')) { await enablePush(); toast('Listo: te llegó uno de prueba'); }
+      else if (b.hasAttribute('data-noff')) { await disablePush(); toast('Avisos desactivados'); }
+      else { const sub = await pushSub(); await pushCall({ sub: sub.toJSON(), test: true }); toast('Enviado'); }
+    } catch (err) { toast('No se pudo: ' + err.message); }
+    draw();
+  });
+}
+
 /* ---------- eventos ---------- */
 document.addEventListener('click', async (e) => {
-  const el = e.target.closest('[data-open],[data-addto],[data-showhid],[data-unhide],#chatbtn,[data-delsug],[data-gocity],[data-pcity],[data-pcat],[data-pclear],[data-goto],[data-sched],[data-unsched],[data-file],[data-tab],[data-day],[data-city],[data-copy],[data-edit],#in,#out,#lock');
+  const el = e.target.closest('[data-open],[data-addto],[data-showhid],[data-unhide],#chatbtn,#bell,[data-delsug],[data-gocity],[data-pcity],[data-pcat],[data-pclear],[data-goto],[data-sched],[data-unsched],[data-file],[data-tab],[data-day],[data-city],[data-copy],[data-edit],#in,#out,#lock');
   if (!el) return;
   if (el.id === 'chatbtn') { openChat(); return; }
+  if (el.id === 'bell') { openNotif(); return; }
   if (el.dataset.open) { openItem(el.dataset.open); return; }
   if (el.dataset.addto) { openAdd(el.dataset.addto); return; }
   if (el.hasAttribute('data-showhid')) { S.showHid = !S.showHid; render(); return; }
