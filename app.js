@@ -52,7 +52,7 @@ const tripNow = () => { const d = todayRome(); return d >= S.trip.start && d <= 
 async function setSched(id, date) {
   if (S.user) {
     S.trip.sched = { ...(S.trip.sched || {}), [id]: date };
-    try { S.blob = await saveBlob(await encryptWithKey(S.key, S.blob.salt, S.trip), S.user?.email); localStorage.removeItem(SCHED); }
+    try { S.blob = await saveBlob(await encryptWithKey(S.key, S.blob.salt, S.trip), whoName()); localStorage.removeItem(SCHED); }
     catch (err) { toast('No se pudo guardar: ' + (err.code || err.message)); }
   } else {
     localStorage.setItem(SCHED, JSON.stringify({ ...localSched(), [id]: date }));
@@ -103,7 +103,8 @@ function unmaterialize(trip, id) {
   trip.places = trip.places.filter((p) => p.id !== id);
 }
 const canSave = () => hasFirebase() && S.user;
-async function persist() { S.blob = await saveBlob(await encryptWithKey(S.key, S.blob.salt, S.trip), S.user?.email); }
+const whoName = () => (S.user?.displayName || 'editor').split(' ')[0];
+async function persist() { S.blob = await saveBlob(await encryptWithKey(S.key, S.blob.salt, S.trip), whoName()); }
 
 // Al abrir: suma las sugerencias guardadas en este celular. Si hay sesión de Firebase, las pasa al viaje.
 async function loadLocalSug() {
@@ -557,7 +558,7 @@ function openEdit(id) {
     for (const [p, v] of fd.entries()) setP(obj, p, String(v).trim() || null);
     try {
       const blob = await encryptWithKey(S.key, S.blob.salt, S.trip);
-      S.blob = await saveBlob(blob, S.user?.email);
+      S.blob = await saveBlob(blob, whoName());
       bd.remove(); toast('Guardado'); render();
     } catch (err) { console.error(err); toast('No se pudo guardar: ' + (err.code || err.message)); }
   });

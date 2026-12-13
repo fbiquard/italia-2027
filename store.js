@@ -69,7 +69,7 @@ export async function signOut() { const { auth, au } = await firebase(); await a
 
 export async function saveBlob(blob, who) {
   const { db, fs } = await firebase();
-  const data = { ...blob, updatedAt: new Date().toISOString(), updatedBy: who || null };
+  const data = { ...blob, updatedAt: new Date().toISOString(), updatedBy: who && !String(who).includes('@') ? who : null };
   await fs.setDoc(fs.doc(db, ...TRIP_DOC), data);
   localStorage.setItem(CACHE, JSON.stringify(data));
   return data;
