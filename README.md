@@ -15,7 +15,7 @@ App web del viaje de Fede y Félix a Italia (25 feb – 9 mar 2027), pensada par
 2. **Firestore Database** → crear base (modo producción) → pestaña *Reglas* → pegar `firestore.rules` → Publicar.
 3. **Authentication** → *Sign-in method* → habilitar **Google**. En *Settings → Authorized domains* agregar `fbiquard.github.io`.
 4. Abrir la app, tocar *Editar* y entrar con Google. Copiar tu UID (Authentication → Users).
-5. En Firestore crear el documento `config/editors` con un campo `uids` (array) que tenga tu UID (y el de Félix si va a editar).
+5. En las reglas de Firestore poner tu UID (y el de Félix si va a editar) en la lista de `firestore.rules` y publicar.
 6. El primer *Guardar* desde la app crea `trips/italia-2027` a partir de la copia de `data.enc.json`.
 
 ## Archivos
@@ -31,4 +31,4 @@ a la app (Planes, Comidas o Locales), marcado “Sugerido por Félix” y con un
 - La URL del Worker va en `chat-config.js`. Mientras sea `null`, el chat avisa que no está conectado.
 - Sin Firebase, las sugerencias quedan solo en el celular donde se hicieron. Con Firebase y sesión iniciada
   se guardan cifradas en el viaje y las ven todos (la cuenta de Google de quien sugiere tiene que estar en
-  `config/editors`).
+  la lista de UID de las reglas).
