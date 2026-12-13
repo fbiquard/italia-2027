@@ -26,9 +26,15 @@ export async function loadBlob() {
       const { db, fs } = await firebase();
       const snap = await fs.getDoc(fs.doc(db, ...TRIP_DOC));
       if (snap.exists()) {
-        const blob = snap.data();
+        let blob = snap.data(), source = 'firebase';
+        // Si la copia publicada (data.enc.json) es más nueva —cambios cargados a mano—, gana esa;
+        // el próximo Guardar desde la app la sube a Firestore.
+        try {
+          const r = await fetch('./data.enc.json', { cache: 'no-cache' });
+          if (r.ok) { const st = await r.json(); if ((st.updatedAt || '') > (blob.updatedAt || '')) { blob = st; source = 'static'; } }
+        } catch { /* sin conexión: queda la de Firestore */ }
         localStorage.setItem(CACHE, JSON.stringify(blob));
-        return { blob, source: 'firebase' };
+        return { blob, source };
       }
     } catch (e) { console.warn('Firestore no disponible, sigo con la copia', e); }
   }

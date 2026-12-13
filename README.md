@@ -1,6 +1,6 @@
 # Italia 2027
 
-App web del viaje de Fede y Félix a Italia (25 feb – 9 mar 2027), pensada para el celular: día por día, traslados, hoteles, comidas y planes.
+App web del viaje de Félix y Fede a Italia (25 feb – 9 mar 2027), pensada para el celular: día por día, traslados, hoteles, comidas y planes.
 
 **Los datos van cifrados.** `data.enc.json` (y el documento de Firestore) tienen todo el contenido cifrado con AES-GCM; la clave del viaje no está en este repo. Sin la clave, la página solo muestra la pantalla para escribirla.
 
