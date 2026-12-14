@@ -53,6 +53,13 @@ const SCHEMA = {
   },
 };
 
+const cors = (origin) => ({
+  'access-control-allow-origin': origin,
+  'access-control-allow-methods': 'POST, OPTIONS',
+  'access-control-allow-headers': 'content-type, x-app-token',
+  'access-control-max-age': '86400',
+  vary: 'origin',
+});
 const json = (body, status, origin) => new Response(JSON.stringify(body), {
   status,
   headers: {
@@ -133,7 +140,7 @@ export default {
   async fetch(req, env) {
     const origin = env.ALLOWED_ORIGIN;
     if (req.headers.get('origin') !== origin) return new Response('forbidden', { status: 403 });
-    if (req.method === 'OPTIONS') return json({}, 204, origin);
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(origin) }); // un 204 no puede llevar cuerpo
     if (req.method !== 'POST') return json({ error: 'método no permitido' }, 405, origin);
     if (!env.APP_TOKEN) return json({ error: 'El proxy no tiene cargados los secretos.' }, 500, origin);
     if (!same(req.headers.get('x-app-token'), env.APP_TOKEN)) return json({ error: 'token inválido' }, 401, origin);

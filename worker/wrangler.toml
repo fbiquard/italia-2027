@@ -21,3 +21,7 @@ crons = ["*/5 * * * *"]
 [[kv_namespaces]]
 binding = "NOTIF"
 id = "535d769577d144778c8d5b58c716b9a7"
+
+# Registros (para diagnosticar errores). No se registra el contenido de los mensajes.
+[observability]
+enabled = true
